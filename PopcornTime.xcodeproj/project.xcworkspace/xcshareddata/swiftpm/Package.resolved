@@ -1,0 +1,15 @@
+{
+  "originHash" : "b3acf4c3e532078e1ebc9c68dd140db6e41461456bd496baab40d678fcbbef2c",
+  "pins" : [
+    {
+      "identity" : "gcdwebserver",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/alextud/GCDWebServer",
+      "state" : {
+        "branch" : "swift-package-manager",
+        "revision" : "bc58c7f8358c90542e9195840a89405d7bf4a24e"
+      }
+    }
+  ],
+  "version" : 3
+}

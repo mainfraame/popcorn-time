@@ -19,7 +19,13 @@
 /* Begin PBXFileReference section */
 		A10000000000000000000002 /* PopcornTime.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PopcornTime.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000003 /* PopcornTimeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PopcornTimeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000040 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
+		A10000000000000000000041 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXBuildFile section */
+		A10000000000000000000052 /* PopcornTorrent in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000051 /* PopcornTorrent */; };
+/* End PBXBuildFile section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A10000000000000000000004 /* PopcornTime */ = {isa = PBXFileSystemSynchronizedRootGroup; path = PopcornTime; sourceTree = "<group>"; };
@@ -27,16 +33,33 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		A10000000000000000000021 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000052 /* PopcornTorrent in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A10000000000000000000031 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A10000000000000000000042 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000040 /* App.xcconfig */,
+				A10000000000000000000041 /* Info.plist */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		A10000000000000000000006 = {
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000004 /* PopcornTime */,
 				A10000000000000000000005 /* PopcornTimeTests */,
+				A10000000000000000000042 /* Config */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -118,6 +141,9 @@
 				Base,
 			);
 			mainGroup = A10000000000000000000006;
+			packageReferences = (
+				A10000000000000000000050 /* XCLocalSwiftPackageReference "Packages/PopcornTorrent" */,
+			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000007 /* Products */;
@@ -192,12 +218,15 @@
 		};
 		A10000000000000000000025 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000040 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KMCGZWP5XK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Popcorn Time";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -205,19 +234,22 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.PopcornTime;
+				PRODUCT_BUNDLE_IDENTIFIER = com.daynementier.popcorntime;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Debug;
 		};
 		A10000000000000000000026 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000040 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KMCGZWP5XK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Popcorn Time";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -225,7 +257,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.PopcornTime;
+				PRODUCT_BUNDLE_IDENTIFIER = com.daynementier.popcorntime;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;
@@ -285,6 +317,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A10000000000000000000051 /* PopcornTorrent */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PopcornTorrent;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A10000000000000000000050 /* XCLocalSwiftPackageReference "Packages/PopcornTorrent" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/PopcornTorrent;
+		};
+/* End XCLocalSwiftPackageReference section */
 	};
 	rootObject = A10000000000000000000010 /* Project object */;
 }

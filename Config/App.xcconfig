@@ -1,0 +1,12 @@
+// The token lives in Secrets.xcconfig at the top of the project, which git ignores.
+// To set it up, copy Secrets.example.xcconfig to Secrets.xcconfig and fill it in.
+TMDB_ACCESS_TOKEN =
+#include? "../Secrets.xcconfig"
+
+// PopcornTorrent's PTTorrentDownload uses MediaPlayer constants but only links
+// MediaPlayer for its own tests, so the app has to link it here.
+OTHER_LDFLAGS = $(inherited) -framework MediaPlayer
+
+
+// The icon and Top Shelf images are drawn by Design/render_icon.swift.
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
