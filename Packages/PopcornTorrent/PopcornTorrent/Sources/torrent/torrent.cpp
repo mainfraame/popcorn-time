@@ -5167,6 +5167,7 @@ bool is_downloading_state(int const st)
 		}
 
 		need_picker();
+		m_streaming_window_pending = false;
 
 		piece_index_t index(0);
 		bool filter_updated = false;
@@ -7908,6 +7909,12 @@ bool is_downloading_state(int const st)
 		m_connections_initialized = true;
 		m_files_checked = true;
 
+		if (m_streaming_window_pending)
+		{
+			m_streaming_window_pending = false;
+			if (!is_seed()) want_no_pieces();
+		}
+
 		update_want_tick();
 
 		for (auto pc : m_connections)
@@ -7959,7 +7966,64 @@ bool is_downloading_state(int const st)
 	bool torrent::is_finished() const
 	{
 		if (is_seed()) return true;
+		if (m_streaming_window) return false;
 		return valid_metadata() && has_picker() && m_picker->is_finished();
+	}
+
+	void torrent::set_streaming_window(bool const on)
+	{
+		TORRENT_ASSERT(is_single_thread());
+		if (on == m_streaming_window) return;
+		bool const was_finished = is_finished();
+		m_streaming_window = on;
+		m_streaming_window_pending = on && !m_files_checked;
+		if (on && m_files_checked && valid_metadata() && !is_seed()) want_no_pieces();
+		if (valid_metadata()) update_peer_interest(was_finished);
+		update_gauge();
+	}
+
+	void torrent::want_no_pieces()
+	{
+		need_picker();
+		for (piece_index_t i(0); i < m_torrent_file->end_piece(); ++i)
+			m_picker->set_piece_priority(i, dont_download);
+	}
+
+	// the reverse of we_have()
+	bool torrent::forget_piece(piece_index_t const index)
+	{
+		TORRENT_ASSERT(is_single_thread());
+		if (m_abort || !valid_metadata() || !m_storage) return false;
+		if (index < piece_index_t(0) || index >= m_torrent_file->end_piece()) return false;
+		if (!is_downloading_state(m_state) || !has_picker() || is_seed()) return false;
+		if (!m_picker->have_piece(index)) return false;
+
+		bool const was_finished = is_finished();
+		m_picker->we_dont_have(index);
+
+		// there is no way to subtract a single piece
+		m_file_progress.clear();
+		m_file_progress.init(picker(), m_torrent_file->files());
+
+		// drop libtorrent's own copy and hash state. This waits for reads that
+		// are in progress, and runs before any write of the next download.
+		m_ses.disk_thread().async_clear_piece(m_storage, index, [](piece_index_t) {});
+
+		// make a copy of the peer list since peers may disconnect while looping
+		std::vector<std::shared_ptr<peer_connection>> peers;
+		for (auto const p : m_connections) peers.push_back(p->self());
+		for (auto const& p : peers)
+		{
+			if (p->is_disconnecting()) continue;
+			p->reject_piece(index);
+			p->write_dont_have(index);
+		}
+
+		set_need_save_resume();
+		state_updated();
+		update_gauge();
+		update_peer_interest(was_finished);
+		return true;
 	}
 
 	bool torrent::is_inactive() const

@@ -310,6 +310,19 @@ namespace aux {
 		// to disk, and false otherwise.
 		bool have_piece(piece_index_t piece) const;
 
+		// Popcorn Time: forget a piece whose data the storage is about to free,
+		// so it can be downloaded again. Set its priority to dont_download first.
+		// Returns false, and changes nothing, unless the piece has passed its
+		// hash check and the torrent isn't a seed.
+		bool forget_piece(piece_index_t piece) const;
+
+		// Popcorn Time: while on, the torrent only counts as finished once it has
+		// every piece. Otherwise it would be finished each time the pieces wanted
+		// so far had arrived, and other seeds would disconnect.
+		// Turning it on also sets every piece to dont_download, even before the
+		// metadata is known, so nothing is downloaded until it is asked for.
+		void set_streaming_window(bool on) const;
+
 #if TORRENT_ABI_VERSION == 1
 		// internal
 		TORRENT_DEPRECATED

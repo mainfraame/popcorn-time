@@ -106,7 +106,7 @@ using namespace libtorrent;
                  );
     
     pack.set_bool(settings_pack::listen_system_port_fallback, false);
-    pack.set_bool(settings_pack::suggest_read_cache, false);
+    pack.set_int(settings_pack::suggest_mode, settings_pack::no_piece_suggestions);
     // libtorrent 1.1 enables UPnP & NAT-PMP by default
     // turn them off before `libt::session` ctor to avoid split second effects
     pack.set_bool(settings_pack::enable_upnp, false);
@@ -220,6 +220,8 @@ using namespace libtorrent;
         return th;
     }
     
+    // As early as possible, or it starts by downloading random parts of the video.
+    if (torrentStreamer.storesInMemory) th.set_streaming_window(true);
     th.set_flags(libtorrent::torrent_flags::sequential_download);
     th.set_max_connections(60);
     th.set_max_uploads(10);
@@ -308,11 +310,12 @@ using namespace libtorrent;
 }
 
 - (void)fileErrorAlert:(file_error_alert *)alert {
-    auto torrent = alert->handle;
+    NSString *hashID = [self hashIDForTorrentHandle:alert->handle];
+    // Someone asked for a piece that was just freed. They have been told it's gone.
+    if (self.streamers[hashID].storesInMemory && alert->op == operation_t::file_read) return;
     
     NSString *description = [NSString stringWithFormat:@"%s", alert->message().c_str()];
     NSError *error = [[NSError alloc] initWithDomain:@"com.popcorntimetv.popcorntorrent.error" code:-4 userInfo:@{NSLocalizedDescriptionKey: description}];
-    NSString *hashID = [self hashIDForTorrentHandle:alert->handle];
     [self.streamers[hashID] handleTorrentError:error];
 }
 

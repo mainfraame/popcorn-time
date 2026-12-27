@@ -687,6 +687,16 @@ namespace libtorrent {
 		async_call(&torrent::read_piece, piece);
 	}
 
+	bool torrent_handle::forget_piece(piece_index_t piece) const
+	{
+		return sync_call_ret<bool>(false, &torrent::forget_piece, piece);
+	}
+
+	void torrent_handle::set_streaming_window(bool const on) const
+	{
+		async_call(&torrent::set_streaming_window, on);
+	}
+
 	bool torrent_handle::have_piece(piece_index_t piece) const
 	{
 		return sync_call_ret<bool>(false, &torrent::user_have_piece, piece);

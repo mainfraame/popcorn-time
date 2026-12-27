@@ -288,6 +288,8 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     private static func makeStreamer(magnet: String, fileName: String?,
                                      report: @escaping @Sendable (EngineEvent) -> Void) -> PTTorrentStreamer {
         let streamer = PTTorrentStreamer()
+        // The Apple TV has little storage to spare, so the video is never written to it.
+        streamer.storesInMemory = true
         streamer.startStreaming(fromMultiTorrentFileOrMagnetLink: magnet,
                                 progress: { report(.progress($0.totalProgress)) },
                                 readyToPlay: { videoFileURL, _ in report(.ready(loopback(videoFileURL))) },

@@ -2293,7 +2293,10 @@ namespace libtorrent {
 			return true;
 		}
 
+		// Popcorn Time: with a streaming window we need nothing from a seed while
+		// the window is full, but we will as soon as the player moves on.
 		if (m_upload_only
+			&& !t->is_streaming_window()
 			&& !m_interesting
 			&& m_bitfield_received
 			&& t->are_files_checked()
@@ -2592,10 +2595,16 @@ namespace libtorrent {
 	void peer_connection::reject_piece(piece_index_t const index)
 	{
 		TORRENT_ASSERT(is_single_thread());
-		for (auto i = m_requests.begin(), end(m_requests.end()); i != end; ++i)
+		// Popcorn Time: this used to compare against the end from before erasing,
+		// which could run past the requests that were left.
+		for (auto i = m_requests.begin(); i != m_requests.end();)
 		{
-			peer_request const& r = *i;
-			if (r.piece != index) continue;
+			peer_request const r = *i;
+			if (r.piece != index)
+			{
+				++i;
+				continue;
+			}
 			write_reject_request(r);
 			i = m_requests.erase(i);
 
@@ -5301,9 +5310,15 @@ namespace libtorrent {
 				TORRENT_ASSERT(r.piece < t->torrent_file().end_piece());
 
 				auto conn = self();
+				// Popcorn Time: normally the peer is sent the cached block itself, which
+				// keeps the piece in the cache until a slow peer has received it. With a
+				// streaming window that would hold up forget_piece(), and all other disk
+				// jobs behind it.
+				disk_job_flags_t const read_flags = t->is_streaming_window()
+					? disk_interface::force_copy : disk_job_flags_t{};
 				m_disk_thread.async_read(t->storage(), r
 					, [conn, r](disk_buffer_holder buf, disk_job_flags_t f, storage_error const& ec)
-					{ conn->wrap(&peer_connection::on_disk_read_complete, std::move(buf), f, ec, r, clock_type::now()); });
+					{ conn->wrap(&peer_connection::on_disk_read_complete, std::move(buf), f, ec, r, clock_type::now()); }, read_flags);
 			}
 			m_last_sent_payload = clock_type::now();
 			m_requests.erase(m_requests.begin() + i);
@@ -6471,6 +6486,7 @@ namespace libtorrent {
 				TORRENT_ASSERT(m_disconnect_started || t->graceful_pause() || t->has_error());
 
 			if (m_upload_only
+				&& !t->is_streaming_window()
 				&& !m_interesting
 				&& !m_need_interest_update
 				&& m_bitfield_received

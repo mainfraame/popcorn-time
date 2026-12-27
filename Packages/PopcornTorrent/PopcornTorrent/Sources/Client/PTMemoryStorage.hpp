@@ -41,6 +41,16 @@ public:
 
     int write(lt::span<lt::iovec_t const> bufs, lt::piece_index_t piece, int offset, int pieceSize);
 
+    /// Whether any of the piece is here.
+    bool contains(lt::piece_index_t piece) const;
+    /// Whether every block has been written. It may still fail its check.
+    bool isComplete(lt::piece_index_t piece) const;
+    /// Complete pieces, starting with the one used longest ago.
+    std::vector<lt::piece_index_t> completePieces() const;
+    /// Marks a piece as just used.
+    void touch(lt::piece_index_t piece);
+    void drop(lt::piece_index_t piece);
+
     /// For libtorrent, which also reads pieces it hasn't checked yet.
     /// Returns -1 if any of the bytes are missing.
     int read(lt::span<lt::iovec_t const> bufs, lt::piece_index_t piece, int offset) const;
@@ -59,6 +69,7 @@ private:
         /// Whether the current contents have been hashed, and the outcome.
         bool checked = false;
         bool verified = false;
+        std::uint64_t lastUse = 0;
     };
 
     mutable std::mutex _mutex;
@@ -66,6 +77,7 @@ private:
     std::map<lt::piece_index_t, Piece> _pieces;
     std::int64_t _byteCount = 0;
     std::uint64_t _epoch = 0;
+    std::uint64_t _useCount = 0;
     bool _isOpen = false;
 };
 

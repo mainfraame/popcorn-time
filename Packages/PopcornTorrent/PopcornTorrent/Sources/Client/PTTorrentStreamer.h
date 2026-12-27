@@ -50,10 +50,17 @@ FOUNDATION_EXPORT NSNotificationName const PTTorrentStatusDidChangeNotification;
 /**
  Popcorn Time: keeps the video in memory and never writes it to disk. Set this before streaming starts. Defaults to `NO`.
  
- Nothing is freed until streaming is cancelled, so a video that doesn't fit in memory fails with an error.
+ Only the part around the playback position is downloaded and kept, so `totalProgress` describes that part and not the whole video.
  The `videoFilePath` passed to `readyToPlay` doesn't exist in this mode; use `videoFileURL`.
  */
 @property (nonatomic) BOOL storesInMemory;
+
+/**
+ Popcorn Time: the most video to keep in memory, in bytes. Set this before streaming starts. Defaults to 150 MB.
+ 
+ Uses less if the device is short of memory, and more if the torrent's pieces are too large to work within it.
+ */
+@property (nonatomic) long long memoryLimit;
     
 /**
  The directory to which all torrents are saved. Defaults to `NSTemporaryDirectory`. Will return `nil` if there is an error creating the directory.

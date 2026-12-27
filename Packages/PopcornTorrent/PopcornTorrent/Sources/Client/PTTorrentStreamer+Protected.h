@@ -10,6 +10,7 @@
 
 #import <GCDWebServer.h>
 #import "PTMemoryStorage.hpp"
+#import "PTStreamWindow.hpp"
 
 using namespace libtorrent;
 
@@ -30,6 +31,7 @@ using namespace libtorrent;
     libtorrent::piece_index_t lastFilePiece;
     std::mutex mtx;
     std::shared_ptr<popcorn::PieceCache> _memoryCache; // only set while streaming from memory, guarded by mtx
+    std::shared_ptr<popcorn::MemoryWindow> _memoryWindow; // the same
     int MIN_PIECES; //they are calculated by divind the 3% of a torrent file size with the size of a torrent piece / selected file in case we load a multi movie torrent
     int selectedFileIndex;
 }

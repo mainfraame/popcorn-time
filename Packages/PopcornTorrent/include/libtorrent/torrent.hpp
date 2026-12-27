@@ -978,6 +978,12 @@ namespace libtorrent {
 		// the pieces don't necessarily need to be flushed to disk
 		bool is_finished() const;
 
+		// Popcorn Time: see torrent_handle
+		bool forget_piece(piece_index_t index);
+		void set_streaming_window(bool on);
+		void want_no_pieces();
+		bool is_streaming_window() const { return m_streaming_window; }
+
 		bool is_inactive() const;
 
 		std::string save_path() const;
@@ -1263,6 +1269,13 @@ namespace libtorrent {
 		// all time totals of uploaded and downloaded payload
 		// stored in resume data
 		std::int64_t m_total_uploaded = 0;
+
+		// Popcorn Time: see torrent_handle::set_streaming_window
+		bool m_streaming_window = false;
+
+		// the window was turned on before the torrent could start, and nobody has
+		// chosen any pieces since
+		bool m_streaming_window_pending = false;
 		std::int64_t m_total_downloaded = 0;
 
 		// this is a handle that keeps the storage object in the disk io subsystem

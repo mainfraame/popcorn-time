@@ -78,10 +78,48 @@ int PieceCache::write(lt::span<lt::iovec_t const> bufs, lt::piece_index_t piece,
         }
         entry.checked = false;
         entry.verified = false;
+        entry.lastUse = ++_useCount;
         isComplete = entry.missingBlocks == 0;
     }
     if (isComplete) _changed.notify_all();
     return offset - start;
+}
+
+bool PieceCache::contains(lt::piece_index_t piece) const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _pieces.count(piece) > 0;
+}
+
+bool PieceCache::isComplete(lt::piece_index_t piece) const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto const found = _pieces.find(piece);
+    return found != _pieces.end() && found->second.missingBlocks == 0;
+}
+
+std::vector<lt::piece_index_t> PieceCache::completePieces() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    std::vector<std::pair<std::uint64_t, lt::piece_index_t>> order;
+    for (auto const &item : _pieces) {
+        if (item.second.missingBlocks == 0) order.emplace_back(item.second.lastUse, item.first);
+    }
+    std::sort(order.begin(), order.end());
+    std::vector<lt::piece_index_t> result;
+    for (auto const &item : order) result.push_back(item.second);
+    return result;
+}
+
+void PieceCache::touch(lt::piece_index_t piece) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto const found = _pieces.find(piece);
+    if (found != _pieces.end()) found->second.lastUse = ++_useCount;
+}
+
+void PieceCache::drop(lt::piece_index_t piece) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto const found = _pieces.find(piece);
+    if (found == _pieces.end()) return;
+    _byteCount -= std::int64_t(found->second.data.size());
+    _pieces.erase(found);
 }
 
 int PieceCache::read(lt::span<lt::iovec_t const> bufs, lt::piece_index_t piece, int offset) const {

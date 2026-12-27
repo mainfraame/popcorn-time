@@ -30,6 +30,7 @@ using namespace libtorrent;
     self = [super init];
     if (self) {
         selectedFileIndex = -1;
+        _memoryLimit = 150 * 1024 * 1024;
         self.session = [PTTorrentsSession sharedSession];
         [self setupSession];
     }
@@ -300,6 +301,7 @@ using namespace libtorrent;
     
     std::lock_guard<std::mutex> lock(mtx);
     _memoryCache = storage ? storage->cache : nullptr;
+    _memoryWindow = nullptr;
     return YES;
 }
 
@@ -308,6 +310,7 @@ using namespace libtorrent;
     {
         std::lock_guard<std::mutex> lock(mtx);
         cache.swap(_memoryCache);
+        _memoryWindow = nullptr;
     }
     if (cache) cache->close();
 }
@@ -323,16 +326,76 @@ using namespace libtorrent;
     return available / 4 * 3;
 }
 
-/// Answers straight away with a body that waits for each piece, so no other request is held up.
-- (GCDWebServerResponse *)memoryResponseForRequest:(GCDWebServerRequest *)request {
-    std::shared_ptr<popcorn::PieceCache> cache;
+- (std::shared_ptr<popcorn::MemoryWindow>)memoryWindow {
+    std::lock_guard<std::mutex> lock(mtx);
+    return _memoryWindow;
+}
+
+/// Asks for the first and last pieces only. `MemoryWindow` takes over once the player starts reading.
+- (void)startStreamingFromMemory:(torrent_handle)th {
+    auto ti = th.torrent_file();
+    auto const file = file_index_t([self selectedFileIndexInTorrentWithTorrentInfo:ti]);
+    int64_t const fileSize = ti->files().file_size(file);
+    _fileName = [NSString stringWithUTF8String:ti->files().file_path(file).c_str()];
+    _requiredSpace = fileSize;
+    
+    int64_t const available = [[self class] availableMemory];
+    int64_t const smallest = (int64_t)popcorn::StreamWindow::minimumBudget * ti->piece_length();
+    if (smallest > available) {
+        NSError *error = [[NSError alloc] initWithDomain:@"com.popcorntimetv.popcorntorrent.error" code:-4 userInfo:@{NSLocalizedDescriptionKey: @"There is not enough memory to play this video.".localizedString}];
+        [self handleTorrentError:error];
+        return;
+    }
+    int64_t const budget = std::max(std::min((int64_t)self.memoryLimit, available), smallest);
+    
+    int const first = (int)ti->map_file(file, 0, 0).piece;
+    int const last = (int)ti->map_file(file, std::max(fileSize - 1, (int64_t)0), 0).piece;
+    lastFilePiece = piece_index_t(last);
+    MIN_PIECES = (int)std::min({fileSize * 3 / 100 / ti->piece_length(), budget / ti->piece_length() / 3, (int64_t)20});
+    MIN_PIECES = std::max(MIN_PIECES, 1);
+    
+    std::vector<int> startup;
+    for (int piece = first; piece < first + MIN_PIECES && piece <= last; piece++) startup.push_back(piece);
+    for (int piece = last; piece > last - (MIN_PIECES <= 6 ? 1 : 2); piece--) {
+        if (piece > startup.back()) startup.push_back(piece);
+        else break;
+    }
+    
+    th.prioritize_pieces(std::vector<download_priority_t>(ti->num_pieces(), dont_download));
+    required_pieces.clear();
+    for (int piece : startup) required_pieces.push_back(piece_index_t(piece));
     {
         std::lock_guard<std::mutex> lock(mtx);
-        cache = _memoryCache;
+        if (!_memoryCache) return; // cancelled meanwhile
+        _memoryWindow = std::make_shared<popcorn::MemoryWindow>(th, _memoryCache, last, ti->piece_length(), budget, startup);
     }
+    for (int piece : startup) th.set_piece_deadline(piece_index_t(piece), PIECE_DEADLINE_MILLIS);
+    
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updateAndMonitorTorrentProgress];
+    });
+}
+
+/// Runs on the main queue, so playback can only start once. libtorrent announces a piece just before it
+/// has written it, so this is also checked every time the progress is updated.
+- (void)playFromMemoryIfReady {
+    auto window = [self memoryWindow];
+    if (!window || self.isStreaming) return;
+    
+    int ready = 0;
+    for (piece_index_t piece : required_pieces) {
+        if (window->cache->isComplete(piece)) ready++;
+    }
+    _torrentStatus.bufferingProgress = ready / (float)required_pieces.size();
+    if (ready == (int)required_pieces.size()) [self processTorrent:_torrentHandle];
+}
+
+/// Answers straight away with a body that waits for each piece, so no other request is held up.
+- (GCDWebServerResponse *)memoryResponseForRequest:(GCDWebServerRequest *)request {
+    auto window = [self memoryWindow];
     auto torrent = _torrentHandle;
     auto ti = torrent.is_valid() ? torrent.torrent_file() : nullptr;
-    if (!cache || !ti) return [GCDWebServerErrorResponse responseWithStatusCode:503];
+    if (!window || !ti) return [GCDWebServerErrorResponse responseWithStatusCode:503];
     
     auto const file = file_index_t([self selectedFileIndexInTorrentWithTorrentInfo:ti]);
     int64_t const fileSize = ti->files().file_size(file);
@@ -354,9 +417,6 @@ using namespace libtorrent;
         }
     }
     
-    if (!self.isFinished) [self fastForwardTorrentForRange:NSMakeRange((NSUInteger)start, (NSUInteger)length)];
-    
-    uint64_t const epoch = cache->epoch();
     __block int64_t offset = start;
     int64_t const end = start + length;
     NSString *type = GCDWebServerGetMimeTypeForExtension(_fileName.pathExtension, nil);
@@ -368,15 +428,17 @@ using namespace libtorrent;
         NSMutableData *data = [NSMutableData dataWithLength:count];
         sha1_hash const expected = ti->hash_for_piece(place.piece);
         
-        auto result = cache->readVerified((char *)data.mutableBytes, place.piece, place.start, count, expected, epoch, std::chrono::milliseconds(0));
+        window->willRead((int)place.piece);
+        auto result = window->cache->readVerified((char *)data.mutableBytes, place.piece, place.start, count, expected, window->epoch, std::chrono::milliseconds(0));
         for (int waited = 0; result == popcorn::PieceCache::ReadResult::notReady && waited < MEMORY_READ_TIMEOUT_SECONDS; waited++) {
-            // Ask again every second, because `prioritizeNextPieces` clears the deadlines.
+            // Ask again every second. This also keeps the place in the window while nothing arrives.
+            window->willRead((int)place.piece);
             try {
                 torrent.set_piece_deadline(place.piece, PIECE_DEADLINE_MILLIS);
             } catch (const std::exception &) {
                 break; // the torrent is gone
             }
-            result = cache->readVerified((char *)data.mutableBytes, place.piece, place.start, count, expected, epoch, std::chrono::seconds(1));
+            result = window->cache->readVerified((char *)data.mutableBytes, place.piece, place.start, count, expected, window->epoch, std::chrono::seconds(1));
         }
         
         if (result != popcorn::PieceCache::ReadResult::ok) {
@@ -584,6 +646,10 @@ using namespace libtorrent;
         [self handleTorrentError:error];
         return;
     }
+    if (self.storesInMemory) {
+        [self startStreamingFromMemory:th];
+        return;
+    }
     
     _requiredSpace = th.status().total_wanted;
     NSURL* savePathURL = [NSURL fileURLWithPath:self.savePath];
@@ -605,12 +671,6 @@ using namespace libtorrent;
     NSString *filePath = [self.savePath stringByAppendingPathComponent:_fileName];
     int64_t requiredSize = file_size;
 
-    if (self.storesInMemory && file_size > [[self class] availableMemory]) {
-        NSError *error = [[NSError alloc] initWithDomain:@"com.popcorntimetv.popcorntorrent.error" code:-4 userInfo:@{NSLocalizedDescriptionKey: @"This video is too large to play from memory.".localizedString}];
-        [self handleTorrentError:error];
-        return;
-    }
-
     // check if file already downloaded to ignore used space, so it will not be downloaded again from scratch
     if ([[NSFileManager defaultManager] fileExistsAtPath:filePath]) {
         NSDictionary *fileAttributes = [[NSFileManager defaultManager] attributesOfItemAtPath:filePath error:nil];
@@ -618,7 +678,7 @@ using namespace libtorrent;
         requiredSize -= fileSize;
     }
 
-    if (!self.storesInMemory && requiredSize > availableSpace.longLongValue) {
+    if (requiredSize > availableSpace.longLongValue) {
         PTSize *fileSize = [PTSize sizeWithLongLong: file_size];
         NSString *description = [NSString localizedStringWithFormat:@"There is not enough space to download the torrent. Please clear at least %@ and try again.".localizedString, fileSize.stringValue];
         NSError *error = [[NSError alloc] initWithDomain:@"com.popcorntimetv.popcorntorrent.error" code:-4 userInfo:@{NSLocalizedDescriptionKey: description}];
@@ -670,6 +730,7 @@ using namespace libtorrent;
 }
 
 - (void)updateAndMonitorTorrentProgress {
+    if (self.storesInMemory && _torrentHandle.is_valid()) [self playFromMemoryIfReady];
     if (!_progressBlock || !_torrentHandle.is_valid() || _status.is_finished) {
         return;
     }
@@ -698,6 +759,17 @@ using namespace libtorrent;
 
 - (void)pieceFinishedAlert:(torrent_handle)th forPieceIndex:(piece_index_t)index {
     NSLog(@"downloaded piece: %d", (int)index);
+    if (self.storesInMemory && self.isStreaming) {
+        // `MemoryWindow` chooses the pieces now, and the first ones may already be gone.
+        if (auto window = [self memoryWindow]) window->trim();
+        return;
+    }
+    if (self.storesInMemory) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self playFromMemoryIfReady];
+        });
+        return;
+    }
     _status = th.status();
     
     int requiredPiecesDownloaded = 0;
