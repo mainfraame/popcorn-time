@@ -102,6 +102,30 @@ struct StreamFinderTests {
         #expect(try await finder(json).stream(for: movie(), runtime: nil)?.infohash == "bbb")
     }
 
+    @Test func keepsTheCountsAndSize() async throws {
+        let json = #"{"results":[{"title":"Example A Story 1925","infohash":"aaa","seeders":120,"peers":100,"size":1610612736}]}"#
+        let stream = try await finder(json).stream(for: movie(), runtime: nil)
+        #expect(stream?.seeders == 120)
+        #expect(stream?.leechers == 100)
+        #expect(stream?.size == 1_610_612_736)
+    }
+
+    @Test(arguments: [
+        ("Example.A.Story.1925.1080p.BluRay.mp4", "1080p", "MP4"), ("Example A Story 1925 4K MKV", "4K", "MKV"),
+        ("Example A Story 1925 2160p UHD", "2160p", nil), ("Example A Story 1925", nil, nil),
+    ] as [(String, String?, String?)])
+    func readsTheQualityAndFileType(name: String, quality: String?, fileType: String?) {
+        #expect(ReleaseName(name).quality == quality)
+        #expect(ReleaseName(name).fileType == fileType)
+    }
+
+    @Test func missingCountsAndSizeStayUnknown() async throws {
+        let json = #"{"results":[{"title":"Example A Story 1925","infohash":"aaa","seeders":1,"size":0}]}"#
+        let stream = try await finder(json).stream(for: movie(), runtime: nil)
+        #expect(stream?.leechers == nil)
+        #expect(stream?.size == nil)
+    }
+
     @Test func listsEveryCopyInTheOrderToTryThem() async throws {
         let rows = [
             result(title: "Example A Story 1925 mkv", infohash: "aaa", seeders: 900),

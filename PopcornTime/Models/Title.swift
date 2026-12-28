@@ -4,6 +4,13 @@ enum MediaKind: String, Hashable, Sendable, CaseIterable {
     case movie
     case tv
 
+    var name: String {
+        switch self {
+        case .movie: "Movies"
+        case .tv: "TV Shows"
+        }
+    }
+
     var shelfName: String {
         switch self {
         case .movie: "Top Movies"
@@ -30,12 +37,19 @@ struct Title: Hashable, Identifiable, Sendable {
     var score: Double?
 }
 
+/// One page of a longer list.
+struct TitlePage: Equatable, Sendable {
+    let titles: [Title]
+    let isLast: Bool
+}
+
 /// The extra information shown on a title's own page.
 struct TitleDetails: Equatable, Sendable {
     /// In minutes. Movies only.
     var runtime: Int?
     /// "2h 19m" for a movie or "3 seasons" for a show.
     var length: String?
+    var overview: String?
     var genres: [String] = []
     var cast: [String] = []
     var watchOptions: [WatchOption] = []
@@ -46,6 +60,40 @@ struct Stream: Equatable, Sendable {
     let url: URL
     let infohash: String?
     let fileName: String?
+    var seeders: Int?
+    var leechers: Int?
+    /// In bytes.
+    var size: Int64?
+    /// For example "1080p". Nil when the name doesn't say, like `fileType`.
+    var quality: String?
+    /// For example "MP4".
+    var fileType: String?
+
+    var health: StreamHealth? {
+        seeders.map { StreamHealth(seeders: $0, leechers: leechers ?? 0) }
+    }
+}
+
+/// How easily a copy should download, judged by the people sharing and downloading it.
+struct StreamHealth: Equatable, Sendable {
+    /// From 0 (barely shared) to 1 (plenty of seeders).
+    let level: Double
+
+    init(seeders: Int, leechers: Int) {
+        // Leechers share too, so they only count against a copy once they outnumber its seeders.
+        let crowding = max(1, Double(leechers) / Double(max(1, seeders)))
+        let supply = Double(seeders) / crowding
+        // Going from 1 seeder to 10 matters far more than from 100 to 110. 50 is plenty.
+        level = min(1, max(0, log(max(1, supply)) / log(50)))
+    }
+
+    var name: String {
+        switch level {
+        case ..<0.34: "Weak"
+        case ..<0.67: "Fair"
+        default: "Healthy"
+        }
+    }
 }
 
 /// One way to watch a title, such as renting, and the services that offer it.

@@ -48,17 +48,28 @@ struct StreamFinder: Sendable {
             .filter { seen.insert($0.infohash.lowercased()).inserted }
             .compactMap { result in
                 guard let streamURL = URL(string: "popcorn://\(result.infohash)") else { return nil }
+                let names = names(of: result)
                 return Stream(url: streamURL,
                               infohash: result.infohash,
-                              fileName: displayName(from: result.magnet) ?? result.title)
+                              fileName: displayName(from: result.magnet) ?? result.title,
+                              seeders: result.seeders,
+                              leechers: result.peers,
+                              // Some indexes answer 0 when they don't know.
+                              size: result.size.flatMap { $0 > 0 ? $0 : nil },
+                              quality: names.lazy.compactMap(\.quality).first,
+                              fileType: names.lazy.compactMap(\.fileType).first)
             }
     }
 
     /// Many names leave out the format, so only a name that admits to a bad one loses out.
     private func rank(_ result: EmberglowSearch.Result) -> (Int, Int, Int64) {
-        let words = ReleaseName(result.title).words + ReleaseName(displayName(from: result.magnet) ?? "").words
-        let unplayable = words.contains { ["mkv", "avi", "webm"].contains($0) }
+        let unplayable = names(of: result).flatMap(\.words).contains { ["mkv", "avi", "webm"].contains($0) }
         return (unplayable ? 0 : 1, result.seeders, result.size ?? 0)
+    }
+
+    /// The real file name comes first, because it says more about the file.
+    private func names(of result: EmberglowSearch.Result) -> [ReleaseName] {
+        [displayName(from: result.magnet), result.title].compactMap { $0.map(ReleaseName.init) }
     }
 
     /// The `dn` parameter of a magnet usually holds the real file name, which is
@@ -84,6 +95,8 @@ private struct EmberglowSearch: Decodable {
         let infohash: String
         let magnet: String?
         let seeders: Int
+        /// The people still downloading. Seeders are not included.
+        let peers: Int?
         let size: Int64?
 
         /// Someone must be sharing it, and the infohash goes into a URL and a magnet, so only plain letters and digits pass.
@@ -111,6 +124,15 @@ struct ReleaseName {
             .replacing(/['’]/, with: "")
             .split { !$0.isLetter && !$0.isNumber }
             .map(String.init)
+    }
+
+    var fileType: String? {
+        words.last { ["mp4", "m4v", "mkv", "avi", "webm"].contains($0) }?.uppercased()
+    }
+
+    var quality: String? {
+        if let lines = words.last(where: { $0.wholeMatch(of: /\d{3,4}[pi]/) != nil }) { return lines }
+        return words.contains { $0 == "4k" || $0 == "uhd" } ? "4K" : nil
     }
 
     /// The name must come first, followed by nothing, the right year or a tag.

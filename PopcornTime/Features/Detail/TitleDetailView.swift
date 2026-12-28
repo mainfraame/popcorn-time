@@ -23,7 +23,10 @@ struct TitleDetailView: View {
     @State private var streamSearch: StreamSearch = .searching
     @State private var runtime: Int?
     @State private var playback = PlaybackModel()
+    @State private var isChoosing = false
+    @State private var usedHeart = false
     @FocusState private var playFocused: Bool
+    @Environment(Favorites.self) private var favorites
 
     var body: some View {
         HStack(alignment: .center, spacing: 80) {
@@ -42,40 +45,15 @@ struct TitleDetailView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    // Only movies can be played, so a show says nothing about torrents.
-                    if title.id.kind == .movie {
-                        switch streamSearch {
-                        case .searching:
-                            HStack(spacing: 12) {
-                                ProgressView()
-                                Text("Looking for a torrent...")
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                            }
-                        case .found where playback.current == nil:
-                            Text("None of the copies found can play on Apple TV.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        case .found:
-                            Button("Play", systemImage: "play.fill") { playback.play() }
-                                // tvOS gives default focus when the button appears, and
-                                // leaves it alone if the remote is already somewhere else.
-                                .defaultFocus($playFocused, true)
-                            if let problem = playback.problem {
-                                Text(problem)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                            }
-                        case .none:
-                            Text("No torrent found.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        case .failed:
-                            Text("Couldn't reach Emberglow.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                            Button("Try Again") { Task { await findStream() } }
-                        }
+                    HStack(spacing: 30) {
+                        // Only movies can be played, so a show says nothing about torrents.
+                        if title.id.kind == .movie { playControls }
+                        favoriteButton
+                    }
+                    if streamSearch == .found, playback.current != nil, let problem = playback.problem {
+                        Text(problem)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
                     WatchOptionsView(options: details.watchOptions)
                 case .failed(let message):
@@ -91,6 +69,13 @@ struct TitleDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background { Backdrop(url: title.backdropURL) }
         .task { await load() }
+        .fullScreenCover(isPresented: $isChoosing) {
+            CopyPicker(copies: playback.copies, current: playback.current) { copy in
+                playback.choose(copy)
+                isChoosing = false
+                playFocused = true
+            }
+        }
         .fullScreenCover(isPresented: $playback.isPlaying) {
             if let stream = playback.current {
                 MoviePlayer(stream: stream,
@@ -113,6 +98,64 @@ struct TitleDetailView: View {
                     }
             }
         }
+    }
+
+    @ViewBuilder private var playControls: some View {
+        switch streamSearch {
+        case .searching:
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Looking for a torrent...")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        case .found:
+            if let stream = playback.current {
+                Button("Play", systemImage: "play.fill") { playback.play() }
+                    .focused($playFocused)
+                    .onAppear {
+                        // The heart has the focus while the search runs. Move on to Play,
+                        // unless the viewer is using the heart.
+                        if !usedHeart { playFocused = true }
+                    }
+                if playback.copies.count > 1 {
+                    Button { isChoosing = true } label: {
+                        HStack(spacing: 24) {
+                            StreamHealthView(stream: stream)
+                            Image(systemName: "chevron.up.chevron.down")
+                        }
+                    }
+                    .accessibilityHint("Shows the other copies")
+                } else {
+                    StreamHealthView(stream: stream)
+                }
+            } else {
+                Text("None of the copies found can play on Apple TV.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        case .none:
+            Text("No torrent found.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        case .failed:
+            Text("Couldn't reach Emberglow.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Button("Try Again") { Task { await findStream() } }
+        }
+    }
+
+    private var favoriteButton: some View {
+        let isFavorite = favorites.contains(title)
+        return Button {
+            usedHeart = true
+            favorites.toggle(title)
+        } label: {
+            Image(systemName: isFavorite ? "heart.fill" : "heart")
+                .foregroundStyle(isFavorite ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+        }
+        .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
     }
 
     private func load() async {

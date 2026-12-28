@@ -3,6 +3,7 @@ import SwiftUI
 /// Shows the splash while the catalog loads behind it, then the landing page.
 struct ContentView: View {
     @State private var model = HomeModel()
+    @State private var favorites = Favorites()
     @State private var showsSplash = true
 
     var body: some View {
@@ -17,6 +18,7 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .environment(favorites)
         .task { await model.load() }
         .task {
             try? await Task.sleep(for: .seconds(SplashView.duration))

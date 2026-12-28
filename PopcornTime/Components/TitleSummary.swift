@@ -28,7 +28,7 @@ struct TitleSummary: View {
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
-            if let description = title.overview {
+            if let description = title.overview ?? details?.overview {
                 Text(description)
                     .font(.callout)
                     .lineLimit(descriptionLines)

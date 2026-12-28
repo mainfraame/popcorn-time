@@ -5,6 +5,8 @@ import Observation
 @MainActor @Observable final class PlaybackModel {
     /// Copies still worth trying, best first.
     private(set) var streams: [Stream] = []
+    /// Every copy that may play, best first. Unlike `streams`, choosing one doesn't reorder it.
+    private(set) var copies: [Stream] = []
     var isPlaying = false
     /// Shown over the player while the next copy loads.
     private(set) var notice: String?
@@ -31,7 +33,16 @@ import Observation
 
     /// Keeps the finder's order and leaves out copies that didn't play before.
     func use(_ found: [Stream]) {
-        streams = found.filter { !incompatible.contains($0) }
+        copies = found.filter { !incompatible.contains($0) }
+        streams = copies
+        unavailable = []
+        problem = nil
+    }
+
+    /// Plays this copy first. The others stay next in line, in their usual order.
+    func choose(_ stream: Stream) {
+        guard copies.contains(stream) else { return }
+        streams = [stream] + copies.filter { $0 != stream }
         unavailable = []
         problem = nil
     }
@@ -59,6 +70,7 @@ import Observation
         switch failure {
         case .incompatible:
             incompatible.add(stream)
+            copies.removeAll { $0 == stream }
             streams.removeFirst()
             notice = "That copy can't play on Apple TV. Trying the next one..."
         case .unavailable(let message):

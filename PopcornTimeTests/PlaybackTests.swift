@@ -45,6 +45,33 @@ private final class Memory: Sendable {
         #expect(model.streams.map(\.infohash) == ["bbb"])
     }
 
+    @Test func playsTheChosenCopyFirstThenTheOthersInOrder() {
+        let model = PlaybackModel(incompatible: Memory().store)
+        model.use([stream("aaa"), stream("bbb"), stream("ccc")])
+        model.choose(stream("bbb"))
+        model.choose(stream("ccc"))
+        #expect(model.streams.map(\.infohash) == ["ccc", "aaa", "bbb"])
+        #expect(model.copies.map(\.infohash) == ["aaa", "bbb", "ccc"])
+
+        model.play()
+        model.failed(stream("ccc"), .incompatible)
+        #expect(model.current?.infohash == "aaa")
+        #expect(model.copies.map(\.infohash) == ["aaa", "bbb"])
+        // It can't play, so it can't be chosen again either.
+        model.choose(stream("ccc"))
+        #expect(model.current?.infohash == "aaa")
+    }
+
+    @Test func aCopyThatWasPassedOverCanStillBeChosen() {
+        let model = PlaybackModel(incompatible: Memory().store)
+        model.use([stream("aaa"), stream("bbb")])
+        model.play()
+        model.failed(stream("aaa"), .unavailable("Nobody"))
+        model.isPlaying = false
+        model.choose(stream("aaa"))
+        #expect(model.streams.map(\.infohash) == ["aaa", "bbb"])
+    }
+
     @Test func closesWhenNoCopyIsLeft() {
         let model = PlaybackModel(incompatible: Memory().store)
         model.use([stream("aaa")])

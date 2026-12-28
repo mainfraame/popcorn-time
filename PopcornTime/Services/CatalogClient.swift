@@ -26,13 +26,13 @@ struct CatalogClient: Sendable {
 
     private static let api = URL(string: "https://api.themoviedb.org/3")!
 
-    /// This week's trending titles.
+    /// The start of this week's trending titles.
     func top(_ kind: MediaKind) async throws -> [Title] {
         async let first = trending(kind, page: 1)
         async let second = trending(kind, page: 2)
         // Pages can overlap when the ranking changes between requests.
         var seen = Set<Title.ID>()
-        return try await (first + second).filter { seen.insert($0.id).inserted }
+        return try await Array((first.titles + second.titles).filter { seen.insert($0.id).inserted }.prefix(30))
     }
 
     /// `region` is a two-letter country code. It decides which services are listed.
@@ -44,9 +44,48 @@ struct CatalogClient: Sendable {
         return response.details(region: region)
     }
 
-    private func trending(_ kind: MediaKind, page: Int) async throws -> [Title] {
+    func trending(_ kind: MediaKind, page: Int) async throws -> TitlePage {
         let response: ListResponse = try await get("trending/\(kind.rawValue)/week", query: ["page": String(page)])
-        return response.results.compactMap { $0.item?.title(kind) }
+        return TitlePage(titles: response.results.compactMap { $0.item?.title(kind) }, isLast: response.isLast(page))
+    }
+
+    /// This week's trending titles, or the whole catalog in another order.
+    func titles(_ kind: MediaKind, by sort: TitleSort, page: Int, today: Date = .now) async throws -> TitlePage {
+        let isMovie = kind == .movie
+        let order: String
+        // TMDB lists many obscure titles, and one vote can put them on top, so some votes are needed.
+        var votes = isMovie ? 500 : 200
+        var query: [String: String] = [:]
+        switch sort {
+        case .original:
+            return try await trending(kind, page: page)
+        case .name:
+            order = isMovie ? "title.asc" : "name.asc"
+        case .rating:
+            order = "vote_average.desc"
+        case .newest:
+            let date = isMovie ? "primary_release_date" : "first_air_date"
+            order = "\(date).desc"
+            // New titles have had less time to collect votes.
+            votes = isMovie ? 50 : 20
+            query["\(date).lte"] = today.formatted(.iso8601.year().month().day())
+        }
+        query["sort_by"] = order
+        query["vote_count.gte"] = String(votes)
+        query["page"] = String(page)
+        let response: ListResponse = try await get("discover/\(kind.rawValue)", query: query)
+        return TitlePage(titles: response.results.compactMap { $0.item?.title(kind) }, isLast: response.isLast(page))
+    }
+
+    /// Movies and shows with a matching name, best match first.
+    func search(_ text: String, page: Int) async throws -> TitlePage {
+        let response: ListResponse = try await get("search/multi", query: ["query": text, "page": String(page)])
+        let titles = response.results.compactMap { entry -> Title? in
+            // The answer also lists people, which have no page here.
+            guard let item = entry.item, let kind = item.mediaType.flatMap(MediaKind.init) else { return nil }
+            return item.title(kind)
+        }
+        return TitlePage(titles: titles, isLast: response.isLast(page))
     }
 
     private func get<Response: Decodable>(_ path: String, query: [String: String]) async throws -> Response {
@@ -85,6 +124,10 @@ private func imageURL(_ path: String?, size: String) -> URL? {
 
 private struct ListResponse: Decodable {
     let results: [Entry]
+    let totalPages: Int?
+
+    /// TMDB refuses pages after 500, even when it counts more.
+    func isLast(_ page: Int) -> Bool { page >= min(totalPages ?? 1, 500) }
 
     /// Wraps each entry so one malformed title doesn't discard the whole list.
     struct Entry: Decodable {
@@ -94,6 +137,8 @@ private struct ListResponse: Decodable {
 
     struct Item: Decodable {
         let id: Int
+        /// Only search results say what they are.
+        let mediaType: String?
         // Movies have a title and release date. Shows have a name and first air date.
         let title: String?
         let name: String?
@@ -135,12 +180,13 @@ private struct DetailsResponse: Decodable {
 
     let runtime: Int?
     let numberOfSeasons: Int?
+    let overview: String?
     let genres: [Named]?
     let credits: Credits?
     let providers: Providers?
 
     private enum CodingKeys: String, CodingKey {
-        case runtime, numberOfSeasons, genres, credits
+        case runtime, numberOfSeasons, overview, genres, credits
         case providers = "watch/providers"
     }
 
@@ -159,6 +205,7 @@ private struct DetailsResponse: Decodable {
         return TitleDetails(
             runtime: runtime.flatMap { $0 > 0 ? $0 : nil },
             length: length,
+            overview: overview.flatMap { $0.isEmpty ? nil : $0 },
             genres: (genres ?? []).map(\.name),
             cast: (credits?.cast ?? []).prefix(4).map(\.name),
             watchOptions: options.compactMap { name, providers in
