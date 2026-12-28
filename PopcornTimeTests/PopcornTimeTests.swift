@@ -16,7 +16,7 @@ private let movies = """
 """
 
 private let details = """
-{"id":1,"runtime":139,"genres":[{"id":18,"name":"Drama"}],
+{"id":1,"runtime":139,"overview":"About it.","external_ids":{"wikidata_id":"Q1"},"genres":[{"id":18,"name":"Drama"}],
 "credits":{"cast":[{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"}]},
 "watch/providers":{"results":{
 "US":{"link":"x","rent":[{"logo_path":"/l.jpg","provider_id":2,"provider_name":"Renter","display_priority":1}],
@@ -63,6 +63,8 @@ struct PopcornTimeTests {
         }.details(for: id, region: "US")
         #expect(us.length == "2h 19m")
         #expect(us.genres == ["Drama"])
+        #expect(us.overview == "About it.")
+        #expect(us.wikidataID == "Q1")
         #expect(us.cast == ["A", "B", "C", "D"])
         #expect(us.watchOptions.map(\.name) == ["Stream", "Rent"])
         #expect(us.watchOptions.first?.services.first?.name == "Streamer")

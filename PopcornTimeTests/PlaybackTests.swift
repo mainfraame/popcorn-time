@@ -45,6 +45,21 @@ private final class Memory: Sendable {
         #expect(model.streams.map(\.infohash) == ["bbb"])
     }
 
+    @Test func countsTheCopiesItTries() {
+        let model = PlaybackModel(incompatible: Memory().store)
+        model.use([stream("aaa"), stream("bbb"), stream("ccc")])
+        model.play()
+        model.failed(stream("aaa"), .incompatible)
+        #expect(model.notice?.contains("(2 / 3)") == true)
+        model.failed(stream("bbb"), .unavailable("Nobody"))
+        #expect(model.notice?.contains("(3 / 3)") == true)
+        model.failed(stream("ccc"), .unavailable("Nobody"))
+        // One can't play at all, so two are left to try again.
+        model.play()
+        model.failed(stream("bbb"), .unavailable("Nobody"))
+        #expect(model.notice?.contains("(2 / 2)") == true)
+    }
+
     @Test func playsTheChosenCopyFirstThenTheOthersInOrder() {
         let model = PlaybackModel(incompatible: Memory().store)
         model.use([stream("aaa"), stream("bbb"), stream("ccc")])

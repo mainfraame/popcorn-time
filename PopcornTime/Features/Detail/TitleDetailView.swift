@@ -4,6 +4,7 @@ struct TitleDetailView: View {
     let title: Title
     var client = CatalogClient()
     var streamFinder = StreamFinder()
+    var appLinkFinder = AppLinkFinder()
 
     private enum Phase {
         case loading
@@ -22,6 +23,7 @@ struct TitleDetailView: View {
     @State private var phase = Phase.loading
     @State private var streamSearch: StreamSearch = .searching
     @State private var runtime: Int?
+    @State private var appLinks = AppLinks()
     @State private var playback = PlaybackModel()
     @State private var isChoosing = false
     @State private var usedHeart = false
@@ -55,7 +57,7 @@ struct TitleDetailView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    WatchOptionsView(options: details.watchOptions)
+                    WatchOptionsView(options: details.watchOptions, links: appLinks)
                 case .failed(let message):
                     TitleSummary(title: title, descriptionLines: 6)
                     Text("Couldn't load more details. \(message)")
@@ -166,10 +168,17 @@ struct TitleDetailView: View {
             let details = try await client.details(for: title.id, region: region)
             phase = .loaded(details)
             runtime = details.runtime
+            async let links: Void = findAppLinks(details.wikidataID)
             await findStream()
+            await links
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    private func findAppLinks(_ wikidataID: String?) async {
+        guard let wikidataID else { return }
+        appLinks = await appLinkFinder.links(wikidataID: wikidataID, kind: title.id.kind)
     }
 
     /// Runs after the details arrive. `.task` cancels this when the page goes

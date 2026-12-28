@@ -17,6 +17,9 @@ import Observation
     /// Goes up whenever the player has to be replaced, even with the same copy.
     private(set) var attempt = 0
 
+    /// How many copies there were when Play was pressed.
+    private var total = 0
+
     /// Passed over this time, but worth another try later.
     private var unavailable: [Stream] = []
     private let incompatible: IncompatibleStreams
@@ -52,6 +55,7 @@ import Observation
         problem = nil
         notice = nil
         startTime = 0
+        total = streams.count
         attempt += 1
         isPlaying = true
     }
@@ -72,10 +76,10 @@ import Observation
             incompatible.add(stream)
             copies.removeAll { $0 == stream }
             streams.removeFirst()
-            notice = "That copy can't play on Apple TV. Trying the next one..."
+            notice = "That copy can't play on Apple TV. Trying the next one \(progress)..."
         case .unavailable(let message):
             unavailable.append(streams.removeFirst())
-            notice = "Couldn't load that copy. Trying the next one..."
+            notice = "Couldn't load that copy. Trying the next one \(progress)..."
             // Only shown if no other copy works either.
             if streams.isEmpty { problem = message }
         case .interrupted(let message):
@@ -83,11 +87,15 @@ import Observation
             notice = "Playback stopped. Picking up where you left off..."
             if isStuck {
                 unavailable.append(streams.removeFirst())
+                notice = "Playback keeps stopping. Trying the next copy \(progress)..."
                 if streams.isEmpty { problem = message }
             }
         }
         if streams.isEmpty { giveUp() }
     }
+
+    /// For example "(2 / 7)" while the second of seven copies is tried.
+    private var progress: String { "(\(total - streams.count + 1) / \(total))" }
 
     /// Leaves the copies that may work later, so Play can start over with them.
     private func giveUp() {

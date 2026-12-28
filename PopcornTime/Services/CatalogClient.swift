@@ -39,7 +39,7 @@ struct CatalogClient: Sendable {
     func details(for id: Title.ID, region: String) async throws -> TitleDetails {
         let response: DetailsResponse = try await get(
             "\(id.kind.rawValue)/\(id.number)",
-            query: ["append_to_response": "credits,watch/providers"]
+            query: ["append_to_response": "credits,watch/providers,external_ids"]
         )
         return response.details(region: region)
     }
@@ -172,6 +172,7 @@ private struct DetailsResponse: Decodable {
     struct Region: Decodable {
         let flatrate, free, ads, rent, buy: [Provider]?
     }
+    struct ExternalIDs: Decodable { let wikidataId: String? }
     struct Provider: Decodable {
         let providerId: Int
         let providerName: String
@@ -184,9 +185,10 @@ private struct DetailsResponse: Decodable {
     let genres: [Named]?
     let credits: Credits?
     let providers: Providers?
+    let externalIds: ExternalIDs?
 
     private enum CodingKeys: String, CodingKey {
-        case runtime, numberOfSeasons, overview, genres, credits
+        case runtime, numberOfSeasons, overview, genres, credits, externalIds
         case providers = "watch/providers"
     }
 
@@ -213,7 +215,8 @@ private struct DetailsResponse: Decodable {
                 return WatchOption(name: name, services: providers.map {
                     WatchOption.Service(id: $0.providerId, name: $0.providerName, logoURL: imageURL($0.logoPath, size: "w154"))
                 })
-            }
+            },
+            wikidataID: externalIds?.wikidataId
         )
     }
 }

@@ -53,6 +53,8 @@ struct TitleDetails: Equatable, Sendable {
     var genres: [String] = []
     var cast: [String] = []
     var watchOptions: [WatchOption] = []
+    /// The title's page on Wikidata, such as "Q42".
+    var wikidataID: String?
 }
 
 /// A video the app can play itself.
