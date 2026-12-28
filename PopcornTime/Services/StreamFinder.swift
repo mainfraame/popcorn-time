@@ -1,9 +1,9 @@
 import Foundation
 
-/// Finds a torrent for a movie on Emberglow and returns the healthiest one.
+/// Finds torrents for a movie on Emberglow and ranks them, healthiest first.
 ///
-/// Emberglow answers with plain JSON. Results are sorted by seeders, and the top
-/// result becomes the Stream the player loads through `StreamingResourceLoader`.
+/// Emberglow answers with plain JSON. Results are sorted by seeders. The player
+/// loads the first through `StreamingResourceLoader`, and moves down the list when one can't play.
 struct StreamFinder: Sendable {
     var fetch: @Sendable (URL) async throws -> Data = { url in
         let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 15))
@@ -11,12 +11,17 @@ struct StreamFinder: Sendable {
         return data
     }
 
-    /// Returns nil only when the search worked and nothing qualified. Throws when
+    /// The best copy, or nil when there is none.
+    func stream(for title: Title, runtime: Int?) async throws -> Stream? {
+        try await streams(for: title, runtime: runtime).first
+    }
+
+    /// Returns an empty list only when the search worked and nothing qualified. Throws when
     /// the request or the answer is bad, so the detail page can say what happened.
     /// `runtime` is unused; the finder keeps the signature the detail page already calls.
-    func stream(for title: Title, runtime: Int?) async throws -> Stream? {
+    func streams(for title: Title, runtime: Int?) async throws -> [Stream] {
         // The player shows one file, and a show has no single file to pick.
-        guard title.id.kind == .movie else { return nil }
+        guard title.id.kind == .movie else { return [] }
         // The year sharpens the search when TMDB has one; without it the name alone works.
         var query = title.name
         if let year = title.year, !year.isEmpty { query += " \(year)" }
@@ -35,15 +40,18 @@ struct StreamFinder: Sendable {
         // first; ties fall back to size so the pick is stable.
         let data = try await fetch(searchURL)
         let results = try JSONDecoder().decode(EmberglowSearch.self, from: data).results.compactMap(\.result)
-        guard let result = results
-            .filter({ $0.isUsable && ReleaseName($0.title).matches(title) })
-            .max(by: { rank($0) < rank($1) }),
-            let streamURL = URL(string: "popcorn://\(result.infohash)")
-        else { return nil }
-
-        return Stream(url: streamURL,
-                      infohash: result.infohash,
-                      fileName: displayName(from: result.magnet) ?? result.title)
+        var seen: Set<String> = []
+        return results
+            .filter { $0.isUsable && ReleaseName($0.title).matches(title) }
+            .sorted { rank($0) > rank($1) }
+            // The same torrent can be listed twice, and trying it again wouldn't help.
+            .filter { seen.insert($0.infohash.lowercased()).inserted }
+            .compactMap { result in
+                guard let streamURL = URL(string: "popcorn://\(result.infohash)") else { return nil }
+                return Stream(url: streamURL,
+                              infohash: result.infohash,
+                              fileName: displayName(from: result.magnet) ?? result.title)
+            }
     }
 
     /// Many names leave out the format, so only a name that admits to a bad one loses out.

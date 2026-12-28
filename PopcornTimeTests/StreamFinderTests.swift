@@ -101,4 +101,15 @@ struct StreamFinderTests {
         let json = #"{"results":[\#(result(title: "Example A Story 1925 1080p", infohash: "aaa", seeders: 900, magnet: "magnet:?xt=urn:btih:aaa&dn=Example.A.Story.mkv")),\#(result(title: "Example A Story 1925 MP4", infohash: "bbb", seeders: 2))]}"#
         #expect(try await finder(json).stream(for: movie(), runtime: nil)?.infohash == "bbb")
     }
+
+    @Test func listsEveryCopyInTheOrderToTryThem() async throws {
+        let rows = [
+            result(title: "Example A Story 1925 mkv", infohash: "aaa", seeders: 900),
+            result(title: "Example A Story 1925 720p", infohash: "bbb", seeders: 2),
+            result(title: "Example A Story 1925 1080p", infohash: "ccc", seeders: 40),
+            result(title: "Example A Story 1925", infohash: "CCC", seeders: 40, size: 1),
+        ]
+        let streams = try await finder(#"{"results":[\#(rows.joined(separator: ","))]}"#).streams(for: movie(), runtime: nil)
+        #expect(streams.map(\.infohash) == ["ccc", "bbb", "aaa"])
+    }
 }

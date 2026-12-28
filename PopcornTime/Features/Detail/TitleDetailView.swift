@@ -14,7 +14,7 @@ struct TitleDetailView: View {
     /// What the Emberglow search is doing, so the page can say which is true.
     private enum StreamSearch {
         case searching
-        case found(Stream)
+        case found
         case none
         case failed
     }
@@ -22,8 +22,7 @@ struct TitleDetailView: View {
     @State private var phase = Phase.loading
     @State private var streamSearch: StreamSearch = .searching
     @State private var runtime: Int?
-    @State private var isPlaying = false
-    @State private var playbackProblem: String?
+    @State private var playback = PlaybackModel()
     @FocusState private var playFocused: Bool
 
     var body: some View {
@@ -53,16 +52,17 @@ struct TitleDetailView: View {
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                             }
+                        case .found where playback.current == nil:
+                            Text("None of the copies found can play on Apple TV.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                         case .found:
-                            Button("Play", systemImage: "play.fill") {
-                                playbackProblem = nil
-                                isPlaying = true
-                            }
+                            Button("Play", systemImage: "play.fill") { playback.play() }
                                 // tvOS gives default focus when the button appears, and
                                 // leaves it alone if the remote is already somewhere else.
                                 .defaultFocus($playFocused, true)
-                            if let playbackProblem {
-                                Text(playbackProblem)
+                            if let problem = playback.problem {
+                                Text(problem)
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                             }
@@ -91,13 +91,26 @@ struct TitleDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background { Backdrop(url: title.backdropURL) }
         .task { await load() }
-        .fullScreenCover(isPresented: $isPlaying) {
-            if case .found(let stream) = streamSearch {
-                MoviePlayer(stream: stream) { message in
-                    playbackProblem = message
-                    isPlaying = false
-                }
-                .ignoresSafeArea()
+        .fullScreenCover(isPresented: $playback.isPlaying) {
+            if let stream = playback.current {
+                MoviePlayer(stream: stream,
+                            stallLimit: playback.stallLimit,
+                            startTime: playback.startTime,
+                            onStart: { playback.started(stream) },
+                            onFailure: { playback.failed(stream, $0, at: $1) })
+                    // A new identity replaces the player, which also stops the old torrent.
+                    .id(playback.attempt)
+                    .ignoresSafeArea()
+                    .overlay(alignment: .top) {
+                        if let notice = playback.notice {
+                            Text(notice)
+                                .font(.callout)
+                                .padding(.horizontal, 40)
+                                .padding(.vertical, 20)
+                                .background(.regularMaterial, in: .capsule)
+                                .padding(.top, 60)
+                        }
+                    }
             }
         }
     }
@@ -121,11 +134,9 @@ struct TitleDetailView: View {
     private func findStream() async {
         streamSearch = .searching
         do {
-            if let stream = try await streamFinder.stream(for: title, runtime: runtime) {
-                streamSearch = .found(stream)
-            } else {
-                streamSearch = .none
-            }
+            let streams = try await streamFinder.streams(for: title, runtime: runtime)
+            playback.use(streams)
+            streamSearch = streams.isEmpty ? .none : .found
         } catch {
             guard !Task.isCancelled else { return }
             streamSearch = .failed

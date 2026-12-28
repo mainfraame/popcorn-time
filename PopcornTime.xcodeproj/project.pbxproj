@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A10000000000000000000052 /* PopcornTorrent in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000051 /* PopcornTorrent */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		A10000000000000000000001 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -23,13 +27,17 @@
 		A10000000000000000000041 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
-/* Begin PBXBuildFile section */
-		A10000000000000000000052 /* PopcornTorrent in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000051 /* PopcornTorrent */; };
-/* End PBXBuildFile section */
-
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		A10000000000000000000004 /* PopcornTime */ = {isa = PBXFileSystemSynchronizedRootGroup; path = PopcornTime; sourceTree = "<group>"; };
-		A10000000000000000000005 /* PopcornTimeTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = PopcornTimeTests; sourceTree = "<group>"; };
+		A10000000000000000000004 /* PopcornTime */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PopcornTime;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000005 /* PopcornTimeTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PopcornTimeTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -41,19 +49,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A10000000000000000000031 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		A10000000000000000000042 /* Config */ = {
-			isa = PBXGroup;
-			children = (
-				A10000000000000000000040 /* App.xcconfig */,
-				A10000000000000000000041 /* Info.plist */,
-			);
-			path = Config;
-			sourceTree = "<group>";
-		};
 		A10000000000000000000006 = {
 			isa = PBXGroup;
 			children = (
@@ -73,6 +78,15 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		A10000000000000000000042 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000040 /* App.xcconfig */,
+				A10000000000000000000041 /* Info.plist */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -84,8 +98,10 @@
 				A10000000000000000000021 /* Frameworks */,
 				A10000000000000000000023 /* Resources */,
 			);
-			buildRules = ();
-			dependencies = ();
+			buildRules = (
+			);
+			dependencies = (
+			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000004 /* PopcornTime */,
 			);
@@ -102,7 +118,8 @@
 				A10000000000000000000031 /* Frameworks */,
 				A10000000000000000000033 /* Resources */,
 			);
-			buildRules = ();
+			buildRules = (
+			);
 			dependencies = (
 				A10000000000000000000008 /* PBXTargetDependency */,
 			);
@@ -141,10 +158,10 @@
 				Base,
 			);
 			mainGroup = A10000000000000000000006;
+			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A10000000000000000000050 /* XCLocalSwiftPackageReference "Packages/PopcornTorrent" */,
 			);
-			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000007 /* Products */;
 			projectDirPath = "";
@@ -157,13 +174,37 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		A10000000000000000000023 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000033 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000033 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A10000000000000000000022 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000032 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000032 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -318,19 +359,19 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCSwiftPackageProductDependency section */
-		A10000000000000000000051 /* PopcornTorrent */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = PopcornTorrent;
-		};
-/* End XCSwiftPackageProductDependency section */
-
 /* Begin XCLocalSwiftPackageReference section */
 		A10000000000000000000050 /* XCLocalSwiftPackageReference "Packages/PopcornTorrent" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/PopcornTorrent;
 		};
 /* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A10000000000000000000051 /* PopcornTorrent */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PopcornTorrent;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A10000000000000000000010 /* Project object */;
 }
