@@ -77,6 +77,16 @@ private final class Memory: Sendable {
         #expect(model.current?.infohash == "aaa")
     }
 
+    @Test func remembersWhichCopyWasPicked() {
+        let model = PlaybackModel(incompatible: Memory().store)
+        model.use([stream("aaa"), stream("bbb")])
+        #expect(model.chosen == nil)
+        model.choose(stream("bbb"))
+        #expect(model.chosen == stream("bbb"))
+        model.use([stream("aaa"), stream("bbb")])
+        #expect(model.chosen == nil)
+    }
+
     @Test func aCopyThatWasPassedOverCanStillBeChosen() {
         let model = PlaybackModel(incompatible: Memory().store)
         model.use([stream("aaa"), stream("bbb")])
@@ -195,7 +205,7 @@ private final class Memory: Sendable {
 @Suite(.timeLimit(.minutes(1)))
 struct StreamCompatibilityTests {
     @MainActor private func playerError(bytes: Data, status: Int) async throws -> any Error {
-        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, report in
+        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _, report in
             report(.selected(fileName: "Movie.mp4", byteCount: Int64(bytes.count)))
             report(.ready(URL(string: "http://localhost/")!))
             return {}
@@ -225,6 +235,7 @@ struct StreamCompatibilityTests {
     @Test func onlyAMissingFormatCountsAmongTorrentErrors() {
         #expect(StreamCompatibility.isIncompatible(StreamError.noPlayableFile))
         #expect(!StreamCompatibility.isIncompatible(StreamError.nobodySharing))
+        #expect(!StreamCompatibility.isIncompatible(StreamError.needsConversion))
         #expect(!StreamCompatibility.isIncompatible(URLError(.timedOut)))
     }
 
@@ -246,8 +257,58 @@ struct StreamCompatibilityTests {
 }
 
 /// Runs the real player view, with a real video, to see that it starts where it was told to.
-@MainActor @Suite(.timeLimit(.minutes(1)))
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct MoviePlayerTests {
+    private func player(in controller: UIViewController) -> AVPlayer? {
+        (controller as? AVPlayerViewController)?.player ?? controller.children.lazy.compactMap(player(in:)).first
+    }
+
+    /// Plays a video as if it came from a torrent, until `end` or a failure.
+    private func play(_ bytes: Data, named name: String, from start: Double, until end: Double) async throws -> (times: [Double], size: CGSize, failure: PlaybackFailure?) {
+        let failures = Mutex<[PlaybackFailure]>([])
+        let view = MoviePlayer(
+            stream: Stream(url: URL(string: "popcorn://abc")!, infohash: "abc", fileName: nil), converts: true,
+            makeLoader: { infohash, fileName, converts, stallLimit, onConverted, onFailure in
+                StreamingResourceLoader(infohash: infohash, fileName: fileName, converts: converts, startEngine: { _, _, _, report in
+                    report(.selected(fileName: name, byteCount: Int64(bytes.count)))
+                    report(.ready(URL(string: "http://localhost/")!))
+                    return {}
+                }, fetch: { request in
+                    let range = request.value(forHTTPHeaderField: "Range")!.dropFirst("bytes=".count).split(separator: "-").map { Int($0)! }
+                    return (bytes[range[0]...range[1]], HTTPURLResponse(url: request.url!, statusCode: 206, httpVersion: nil, headerFields: nil)!)
+                }, stallLimit: stallLimit, onConverted: onConverted, onFailure: onFailure)
+            },
+            startTime: start, onFailure: { failure, _ in failures.withLock { $0.append(failure) } })
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: view)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        var times: [Double] = []
+        for _ in 0..<1000 where (times.last ?? 0) < end && failures.withLock({ $0.isEmpty }) {
+            try await Task.sleep(for: .milliseconds(20))
+            if let time = player(in: host)?.currentTime().seconds, time > 0 { times.append(time) }
+        }
+        return (times, player(in: host)?.currentItem?.presentationSize ?? .zero, failures.withLock { $0.first })
+    }
+
+    /// The test video has DTS sound, so both the container and the sound are converted.
+    @Test(arguments: [(0.0, 1.0), (13, 14)])
+    func convertsAnMKVWhileItPlays(start: Double, end: Double) async throws {
+        let video = try #require(Bundle(for: Memory.self).url(forResource: "Converted", withExtension: "mkv"))
+        let result = try await play(Data(contentsOf: video), named: "Movie.mkv", from: start, until: end)
+        #expect(result.failure == nil)
+        #expect((result.times.last ?? 0) >= end)
+        #expect(result.size == CGSize(width: 320, height: 180))
+        if start > 0 { #expect(result.times.allSatisfy { $0 > start - 0.5 }) }
+    }
+
+    @Test func anMKVThatCannotBeConvertedIsIncompatible() async throws {
+        let bytes = Data([0x1A, 0x45, 0xDF, 0xA3]) + Data((0..<200_000).map { _ in UInt8.random(in: 0...255) })
+        #expect(try await play(bytes, named: "Movie.mkv", from: 0, until: 1).failure == .incompatible)
+    }
+
     @Test func startsWhereTheLastPlayerStopped() async throws {
         let video = try #require(Bundle.main.url(forResource: "PopcornSplash", withExtension: "mp4"))
         let failures = Mutex<[PlaybackFailure]>([])
@@ -260,9 +321,6 @@ struct MoviePlayerTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
-        func player(in controller: UIViewController) -> AVPlayer? {
-            (controller as? AVPlayerViewController)?.player ?? controller.children.lazy.compactMap(player(in:)).first
-        }
         var times: [Double] = []
         for _ in 0..<200 where (times.last ?? 0) < 2.3 {
             try await Task.sleep(for: .milliseconds(20))

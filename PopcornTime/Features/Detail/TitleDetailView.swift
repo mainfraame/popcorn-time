@@ -66,7 +66,7 @@ struct TitleDetailView: View {
                     Button("Try Again") { Task { await load() } }
                 }
             }
-            .frame(maxWidth: 1000, alignment: .leading)
+            .frame(maxWidth: 1100, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background { Backdrop(url: title.backdropURL) }
@@ -81,6 +81,7 @@ struct TitleDetailView: View {
         .fullScreenCover(isPresented: $playback.isPlaying) {
             if let stream = playback.current {
                 MoviePlayer(stream: stream,
+                            converts: stream == playback.chosen,
                             stallLimit: playback.stallLimit,
                             startTime: playback.startTime,
                             onStart: { playback.started(stream) },
@@ -127,6 +128,7 @@ struct TitleDetailView: View {
                             Image(systemName: "chevron.up.chevron.down")
                         }
                     }
+                    .buttonStyle(PlainUntilFocused())
                     .accessibilityHint("Shows the other copies")
                 } else {
                     StreamHealthView(stream: stream)
@@ -155,8 +157,9 @@ struct TitleDetailView: View {
             favorites.toggle(title)
         } label: {
             Image(systemName: isFavorite ? "heart.fill" : "heart")
-                .foregroundStyle(isFavorite ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                .foregroundStyle(isFavorite ? AnyShapeStyle(.red) : AnyShapeStyle(.foreground))
         }
+        .buttonStyle(PlainUntilFocused())
         .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
     }
 
@@ -192,6 +195,26 @@ struct TitleDetailView: View {
         } catch {
             guard !Task.isCancelled else { return }
             streamSearch = .failed
+        }
+    }
+}
+
+/// The usual style has a background all the time, which is easy to mistake for focus.
+private struct PlainUntilFocused: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration) }
+
+    private struct Label: View {
+        let configuration: Configuration
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, 30)
+                .padding(.vertical, 16)
+                .foregroundStyle(isFocused ? .black : .white)
+                .background(isFocused ? .white : .clear, in: .rect(cornerRadius: 30))
+                .scaleEffect(configuration.isPressed ? 1 : isFocused ? 1.05 : 1)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
         }
     }
 }

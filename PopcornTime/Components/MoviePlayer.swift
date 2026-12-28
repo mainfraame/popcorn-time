@@ -5,6 +5,14 @@ import SwiftUI
 /// The standard Apple TV player. Playback starts right away and stops when the view goes away.
 struct MoviePlayer: UIViewControllerRepresentable {
     let stream: Stream
+    /// Whether to convert a file that AVPlayer can't open.
+    var converts = false
+    /// Replaced in tests, which have no torrents.
+    var makeLoader: (_ infohash: String, _ fileName: String?, _ converts: Bool, _ stallLimit: TimeInterval,
+                     _ onConverted: @escaping @Sendable (URL) -> Void,
+                     _ onFailure: @escaping @Sendable (any Error) -> Void) -> StreamingResourceLoader = {
+        StreamingResourceLoader(infohash: $0, fileName: $1, converts: $2, stallLimit: $3, onConverted: $4, onFailure: $5)
+    }
     /// Seconds without any progress before the stream counts as unavailable.
     var stallLimit: TimeInterval = 180
     /// Seconds into the movie.
@@ -23,7 +31,9 @@ struct MoviePlayer: UIViewControllerRepresentable {
         if let infohash = stream.infohash, let url = URL(string: "popcorn://\(infohash)") {
             // The made-up scheme keeps AVPlayer's range requests on the resource loader.
             let asset = AVURLAsset(url: url)
-            let loader = StreamingResourceLoader(infohash: infohash, fileName: stream.fileName, stallLimit: stallLimit, onFailure: { [weak coordinator] error in
+            let loader = makeLoader(infohash, stream.fileName, converts, stallLimit, { [weak coordinator] url in
+                Task { @MainActor in coordinator?.play(converted: url) }
+            }, { [weak coordinator] error in
                 Task { @MainActor in coordinator?.fail(with: error, message: error.localizedDescription) }
             })
             asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "popcorn.stream"))
@@ -32,19 +42,9 @@ struct MoviePlayer: UIViewControllerRepresentable {
         } else {
             controller.player = AVPlayer(url: stream.url)
         }
-        coordinator.player = controller.player
+        coordinator.controller = controller
         coordinator.startTime = startTime
-        // Catches everything the loader does not explain, such as a damaged file.
-        coordinator.itemObservation = controller.player?.currentItem?.observe(\.status) { [weak coordinator] item, _ in
-            Task { @MainActor in coordinator?.statusChanged(of: item) }
-        }
-        coordinator.playerObservation = controller.player?.observe(\.timeControlStatus) { [weak coordinator] player, _ in
-            Task { @MainActor in
-                if player.timeControlStatus == .playing { coordinator?.onStart?() }
-            }
-        }
-        // Otherwise the coordinator goes to the right place first.
-        if startTime == 0 { controller.player?.play() }
+        coordinator.start()
         return controller
     }
 
@@ -66,13 +66,38 @@ struct MoviePlayer: UIViewControllerRepresentable {
     /// Keeps the loader alive; AVPlayer drops the resource loader once the delegate is deallocated.
     @MainActor final class Coordinator {
         var loader: StreamingResourceLoader?
-        weak var player: AVPlayer?
+        weak var controller: AVPlayerViewController?
+        private var player: AVPlayer? { controller?.player }
         var startTime: TimeInterval = 0
         private var hasSetStart = false
+        private var isConverted = false
         var itemObservation: NSKeyValueObservation?
         var playerObservation: NSKeyValueObservation?
         var onStart: (@MainActor () -> Void)?
         var onFailure: (@MainActor (PlaybackFailure, TimeInterval) -> Void)?
+
+        func start() {
+            // Catches everything the loader does not explain, such as a damaged file.
+            itemObservation = player?.currentItem?.observe(\.status) { [weak self] item, _ in
+                Task { @MainActor in self?.statusChanged(of: item) }
+            }
+            playerObservation = player?.observe(\.timeControlStatus) { [weak self] player, _ in
+                Task { @MainActor in
+                    if player.timeControlStatus == .playing { self?.onStart?() }
+                }
+            }
+            // Otherwise `statusChanged` goes to the right place first.
+            if startTime == 0 { player?.play() }
+        }
+
+        /// The first player only got the download going. It is still waiting for its first bytes,
+        /// and never starts a second video while it does.
+        func play(converted url: URL) {
+            guard let controller, onFailure != nil else { return }
+            isConverted = true
+            controller.player = AVPlayer(url: url)
+            start()
+        }
 
         /// Only the first reason counts; the player's own error follows the loader's.
         func fail(_ failure: PlaybackFailure) {
@@ -92,6 +117,7 @@ struct MoviePlayer: UIViewControllerRepresentable {
         }
 
         func statusChanged(of item: AVPlayerItem) {
+            guard item === player?.currentItem else { return }
             switch item.status {
             case .readyToPlay:
                 if startTime > 0, !hasSetStart {
@@ -103,6 +129,8 @@ struct MoviePlayer: UIViewControllerRepresentable {
                         Task { @MainActor in player?.play() }
                     }
                 }
+                // The converter only lets through what can be shown, and a stream lists no tracks here.
+                guard !isConverted else { return }
                 Task {
                     if await !StreamCompatibility.hasPicture(item.asset) { fail(.incompatible) }
                 }

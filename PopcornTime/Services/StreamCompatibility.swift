@@ -47,7 +47,8 @@ struct IncompatibleStreams: Sendable {
     var load: @Sendable () -> [String] = { UserDefaults.standard.stringArray(forKey: key) ?? [] }
     var save: @Sendable ([String]) -> Void = { UserDefaults.standard.set($0, forKey: key) }
 
-    private static let key = "incompatibleStreams"
+    /// The first list, without the 2, also has MKV files, which can be converted now.
+    private static let key = "incompatibleStreams2"
     /// tvOS gives an app little room for settings, so the oldest are forgotten.
     static let limit = 500
 

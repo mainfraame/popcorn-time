@@ -75,6 +75,23 @@ struct PopcornTimeTests {
         #expect(fr.watchOptions.isEmpty)
     }
 
+    @Test(arguments: [
+        (["Netflix", "Netflix Standard with Ads"], ["Netflix"]),
+        (["HBO Max Amazon Channel", "HBO Max"], ["HBO Max"]),
+        (["Amazon Prime Video", "Hulu", "Amazon Prime Video with Ads"], ["Amazon Prime Video", "Hulu"]),
+        (["Paramount Plus Premium", "Paramount+ Amazon Channel", "Paramount Plus Essential", "Paramount+ Roku Premium Channel"],
+         ["Paramount Plus Premium"]),
+        (["Peacock Premium", "Peacock Premium Plus"], ["Peacock Premium"]),
+        (["YouTube", "YouTube TV", "Apple TV", "Apple TV Store"], ["YouTube", "YouTube TV", "Apple TV", "Apple TV Store"]),
+    ])
+    func listsEachServiceOnce(names: [String], expected: [String]) async throws {
+        let list = names.enumerated().map { #"{"provider_id":\#($0.offset),"provider_name":"\#($0.element)"}"# }.joined(separator: ",")
+        let body = #"{"watch/providers":{"results":{"US":{"flatrate":[\#(list)],"rent":[\#(list)],"buy":[\#(list)]}}}}"#
+        let details = try await client { _ in body }.details(for: Title.ID(kind: .movie, number: 1), region: "US")
+        #expect(details.watchOptions.map(\.name) == ["Stream", "Rent or Buy"])
+        #expect(details.watchOptions.first?.services.map(\.name) == expected)
+    }
+
     @Test func explainsTokenProblems() async {
         await #expect(throws: CatalogError.missingToken) {
             try await client(token: "") { _ in movies }.top(.movie)

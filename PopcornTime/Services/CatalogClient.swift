@@ -177,6 +177,17 @@ private struct DetailsResponse: Decodable {
         let providerId: Int
         let providerName: String
         let logoPath: String?
+
+        var isChannel: Bool { providerName.lowercased().hasSuffix(" channel") }
+
+        /// The name without the plan or the shop that sells it.
+        var serviceName: String {
+            providerName.lowercased()
+                .replacing(#/ (amazon|apple tv|roku premium) channel$/#, with: "")
+                .replacing(#/( standard| free)? with ads$/#, with: "")
+                .replacing(#/ (premium plus|premium|essential)$/#, with: "")
+                .replacing("+", with: " plus")
+        }
     }
 
     let runtime: Int?
@@ -192,6 +203,24 @@ private struct DetailsResponse: Decodable {
         case providers = "watch/providers"
     }
 
+    /// One entry for each service. TMDB lists every plan and add-on channel by itself, such as
+    /// "Netflix" and "Netflix Standard with Ads", and they all lead to the same place.
+    private static func merged(_ providers: [Provider]?) -> [Provider] {
+        var services: [(name: String, best: Provider)] = []
+        for provider in providers ?? [] {
+            guard let index = services.firstIndex(where: { $0.name == provider.serviceName }) else {
+                services.append((provider.serviceName, provider))
+                continue
+            }
+            // The service itself, or its plainest plan, stands for the rest.
+            let best = services[index].best
+            if (provider.isChannel ? 1 : 0, provider.providerName.count) < (best.isChannel ? 1 : 0, best.providerName.count) {
+                services[index].best = provider
+            }
+        }
+        return services.map(\.best)
+    }
+
     func details(region: String) -> TitleDetails {
         var length: String?
         if let runtime, runtime > 0 {
@@ -200,9 +229,11 @@ private struct DetailsResponse: Decodable {
             length = numberOfSeasons == 1 ? "1 season" : "\(numberOfSeasons) seasons"
         }
         let local = providers?.results[region]
-        let options: [(String, [Provider]?)] = [
-            ("Stream", local?.flatrate), ("Free", local?.free), ("Free with ads", local?.ads),
-            ("Rent", local?.rent), ("Buy", local?.buy),
+        // One row for both, so the logos can be large.
+        let shop = local?.rent == nil ? "Buy" : local?.buy == nil ? "Rent" : "Rent or Buy"
+        let options = [
+            ("Stream", Self.merged(local?.flatrate)), ("Free", Self.merged(local?.free)), ("Free with ads", Self.merged(local?.ads)),
+            (shop, Self.merged((local?.rent ?? []) + (local?.buy ?? []))),
         ]
         return TitleDetails(
             runtime: runtime.flatMap { $0 > 0 ? $0 : nil },
@@ -211,7 +242,7 @@ private struct DetailsResponse: Decodable {
             genres: (genres ?? []).map(\.name),
             cast: (credits?.cast ?? []).prefix(4).map(\.name),
             watchOptions: options.compactMap { name, providers in
-                guard let providers, !providers.isEmpty else { return nil }
+                guard !providers.isEmpty else { return nil }
                 return WatchOption(name: name, services: providers.map {
                     WatchOption.Service(id: $0.providerId, name: $0.providerName, logoURL: imageURL($0.logoPath, size: "w154"))
                 })

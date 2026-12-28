@@ -1,16 +1,21 @@
 import AVFoundation
 import OSLog
+import Synchronization
 import PopcornTorrent
+import Remuxer
 import UniformTypeIdentifiers
 
 /// Reasons a torrent cannot play, worded for the screen.
 enum StreamError: LocalizedError {
     case noPlayableFile
+    /// It could play, but only by converting it, and nobody asked for that.
+    case needsConversion
     case nobodySharing
 
     var errorDescription: String? {
         switch self {
         case .noPlayableFile: "This video's format can't play on Apple TV."
+        case .needsConversion: "This video has to be converted to play on Apple TV."
         case .nobodySharing: "Nobody seems to be sharing this right now."
         }
     }
@@ -19,7 +24,8 @@ enum StreamError: LocalizedError {
 /// Bridges AVPlayer range requests to a PopcornTorrent streamer.
 /// The first request boots the engine from a magnet built from the infohash;
 /// once the streamer reports a local server URL, each request is answered with
-/// small HTTP range fetches against that URL.
+/// small HTTP range fetches against that URL. AVPlayer can't open MKV files, so those
+/// are converted instead, and `onConverted` tells where to play the result.
 final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     /// What the torrent engine reports. `selected` always comes before `ready`.
     enum EngineEvent: Sendable {
@@ -31,7 +37,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// Starts the engine for a magnet and preferred file name. The returned closure stops it.
-    typealias StartEngine = (_ magnet: String, _ fileName: String?, _ report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void
+    typealias StartEngine = (_ magnet: String, _ fileName: String?, _ converts: Bool, _ report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     /// Small chunks keep memory low, and stay inside the pieces the engine waits for before it answers.
@@ -41,6 +47,9 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     let fileName: String?
     /// Called once if the torrent fails, but not when `stop` ends it.
     private let onFailure: @Sendable (any Error) -> Void
+    private let onConverted: @Sendable (URL) -> Void
+    /// Whether an MKV file will do.
+    private let converts: Bool
 
     private let logger = Logger(subsystem: "com.example.PopcornTime", category: "StreamingResourceLoader")
     private let startEngine: StartEngine
@@ -60,14 +69,20 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     /// The one fetch in flight. The engine's server can only hold one waiting request at a time.
     private var current: (id: Int, request: AVAssetResourceLoadingRequest, task: Task<Void, Never>)?
     private var fetchCount = 0
+    private var converter: PCRemuxStream?
+    /// The read the converter is waiting for.
+    private var converterRead: Task<Void, Never>?
 
-    init(infohash: String, fileName: String?,
+    init(infohash: String, fileName: String?, converts: Bool = false,
          startEngine: @escaping StartEngine = StreamingResourceLoader.startTorrent,
          fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) },
          stallLimit: TimeInterval = 180,
+         onConverted: @escaping @Sendable (URL) -> Void = { _ in },
          onFailure: @escaping @Sendable (any Error) -> Void = { _ in }) {
         self.infohash = infohash
         self.fileName = fileName
+        self.converts = converts
+        self.onConverted = onConverted
         self.startEngine = startEngine
         self.fetch = fetch
         self.stallLimit = stallLimit
@@ -106,7 +121,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
         guard stopEngine == nil else { return }
         restartStallTimer()
         logger.info("Starting torrent for \(self.infohash)")
-        stopEngine = startEngine("magnet:?xt=urn:btih:\(infohash)", fileName) { [weak self] event in
+        stopEngine = startEngine("magnet:?xt=urn:btih:\(infohash)", fileName, converts) { [weak self] event in
             self?.queue.async { [weak self] in self?.handle(event) }
         }
     }
@@ -138,7 +153,11 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
             logger.info("Stream ready at \(url.absoluteString)")
             streamURL = url
             stallTimer?.cancel()
-            serveNext()
+            if let file, Self.needsConversion(file.name) {
+                convert(url, byteCount: file.byteCount)
+            } else {
+                serveNext()
+            }
         case .failed(let error):
             logger.error("Torrent failed: \(error.localizedDescription)")
             onFailure(error)
@@ -151,6 +170,11 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
         guard failure == nil else { return }
         failure = error
         stallTimer?.cancel()
+        converterRead?.cancel()
+        if let converter {
+            DispatchQueue.main.async { converter.stop() }
+        }
+        converter = nil
         current?.task.cancel()
         current = nil
         let waiting = pending
@@ -160,10 +184,64 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
         stopEngine = nil
     }
 
+    /// The player's own requests stay unanswered. It gets a new address to play instead.
+    private func convert(_ url: URL, byteCount: Int64) {
+        let converter = PCRemuxStream(size: byteCount, language: Locale.current.language.languageCode?.identifier(.alpha3)) { [weak self] offset, length in
+            self?.readForConverter(url, offset: offset, length: length)
+        }
+        self.converter = converter
+        DispatchQueue.main.async { [onConverted, weak self] in
+            converter.start(ready: { onConverted($0) }, failure: { [weak self] unsupported in
+                let error: any Error = unsupported ? StreamError.noPlayableFile : URLError(.networkConnectionLost)
+                self?.queue.async { [weak self] in self?.handle(.failed(error)) }
+            })
+        }
+    }
+
+    /// Blocks the converter's own queue until the bytes are there. `stop` ends the wait.
+    private func readForConverter(_ url: URL, offset: Int64, length: Int) -> Data? {
+        let request = Self.request(url, from: offset, through: offset + Int64(length) - 1)
+        let answer = Answer()
+        let hasStarted = queue.sync {
+            guard failure == nil else { return false }
+            converterRead = Task { [fetch] in
+                let bytes = try? await Self.partialAnswer(to: request, fetch: fetch)
+                answer.bytes.withLock { $0 = bytes }
+                answer.isReady.signal()
+            }
+            return true
+        }
+        guard hasStarted else { return nil }
+        answer.isReady.wait()
+        return answer.bytes.withLock { $0 }
+    }
+
+    /// Carries bytes to the converter's thread.
+    private final class Answer: Sendable {
+        let bytes = Mutex<Data?>(nil)
+        let isReady = DispatchSemaphore(value: 0)
+    }
+
+    /// Missing pieces are downloaded before the server answers, which can take a while.
+    private static func request(_ url: URL, from first: Int64, through last: Int64) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 180)
+        request.setValue("bytes=\(first)-\(last)", forHTTPHeaderField: "Range")
+        return request
+    }
+
+    private static func partialAnswer(to request: URLRequest, fetch: Fetch) async throws -> Data {
+        let (bytes, response) = try await fetch(request)
+        // Anything but a partial answer is an error page or the wrong bytes.
+        guard (response as? HTTPURLResponse)?.statusCode == 206, !bytes.isEmpty else {
+            throw URLError(.badServerResponse)
+        }
+        return bytes
+    }
+
     /// Fetches one chunk for the oldest request, then moves it to the back so
     /// a long read cannot starve the others.
     private func serveNext() {
-        guard current == nil, let streamURL, let file else { return }
+        guard current == nil, converter == nil, let streamURL, let file else { return }
         while let request = pending.first {
             if let info = request.contentInformationRequest {
                 let type = UTType(filenameExtension: (file.name as NSString).pathExtension) ?? .mpeg4Movie
@@ -177,19 +255,12 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
                 continue
             }
             let last = min(data.currentOffset + Self.chunkSize, end(of: data, in: file.byteCount)) - 1
-            // Missing pieces are downloaded before the server answers, which can take a while.
-            var chunk = URLRequest(url: streamURL, timeoutInterval: 180)
-            chunk.setValue("bytes=\(data.currentOffset)-\(last)", forHTTPHeaderField: "Range")
+            let chunk = Self.request(streamURL, from: data.currentOffset, through: last)
             fetchCount += 1
             current = (fetchCount, request, Task { [weak self, fetch, chunk, id = fetchCount] in
                 let result: Result<Data, any Error>
                 do {
-                    let (bytes, response) = try await fetch(chunk)
-                    // Anything but a partial answer is an error page or the wrong bytes.
-                    guard (response as? HTTPURLResponse)?.statusCode == 206, !bytes.isEmpty else {
-                        throw URLError(.badServerResponse)
-                    }
-                    result = .success(bytes)
+                    result = .success(try await Self.partialAnswer(to: chunk, fetch: fetch))
                 } catch {
                     result = .failure(error)
                 }
@@ -230,10 +301,17 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
 
     /// The file to play: the one the finder named, otherwise the largest, which skips samples and extras.
     /// Nil when there is nothing AVPlayer can open, since it cannot play MKV, AVI or WebM.
+    /// With `converts`, an MKV file will do if there is nothing better.
     /// `preferred` is matched as a normalised substring so that `"Example.Story"` in the finder
     /// still matches an engine file named `"Example.Story.1080p.mp4"`.
-    static func playableFile(names: [String], sizes: [Int64], preferred: String?) -> Int? {
-        let playable = names.indices.filter { Self.playableExtensions.contains((names[$0] as NSString).pathExtension.lowercased()) }
+    static func playableFile(names: [String], sizes: [Int64], preferred: String?, converts: Bool = false) -> Int? {
+        var playable = names.indices.filter { Self.playableExtensions.contains((names[$0] as NSString).pathExtension.lowercased()) }
+        if converts {
+            let convertible = names.indices.filter { needsConversion(names[$0]) }
+            // An MP4 beside a much larger MKV is a sample or an extra.
+            let largest = playable.map { sizes[$0] }.max() ?? 0
+            if (convertible.map { sizes[$0] }.max() ?? 0) > largest * 2 { playable = convertible }
+        }
         guard !playable.isEmpty else { return nil }
         if let preferred, !preferred.isEmpty {
             let stem = Self.fileStem(preferred)
@@ -242,6 +320,11 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
             if let hit = playable.first(where: { Self.fileStem(names[$0]).contains(stem) }) { return hit }
         }
         return playable.max { sizes[$0] < sizes[$1] }
+    }
+
+    /// The converter only reads MKV files.
+    static func needsConversion(_ name: String) -> Bool {
+        (name as NSString).pathExtension.lowercased() == "mkv"
     }
 
     /// Extensions AVPlayer can open natively.
@@ -268,12 +351,12 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// The real engine.
-    static func startTorrent(magnet: String, fileName: String?, report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void {
+    static func startTorrent(magnet: String, fileName: String?, converts: Bool, report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void {
         // The engine's web server aborts the app if it is first created off the main thread.
         let box = StreamerBox()
         DispatchQueue.main.async {
             clearLeftovers()
-            box.streamer = makeStreamer(magnet: magnet, fileName: fileName, report: report)
+            box.streamer = makeStreamer(magnet: magnet, fileName: fileName, converts: converts, report: report)
         }
         // The data goes too, or every movie opened would stay on the Apple TV.
         return {
@@ -285,7 +368,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// Separate from `startTorrent` so its callbacks, which arrive on the engine's own threads, are not tied to the main actor.
-    private static func makeStreamer(magnet: String, fileName: String?,
+    private static func makeStreamer(magnet: String, fileName: String?, converts: Bool,
                                      report: @escaping @Sendable (EngineEvent) -> Void) -> PTTorrentStreamer {
         let streamer = PTTorrentStreamer()
         // The Apple TV has little storage to spare, so the video is never written to it.
@@ -296,8 +379,8 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
                                 failure: { report(.failed($0)) },
                                 selectFileToStream: { names, sizes in
             let sizes = sizes.map(\.int64Value)
-            guard let index = playableFile(names: names, sizes: sizes, preferred: fileName) else {
-                report(.failed(StreamError.noPlayableFile))
+            guard let index = playableFile(names: names, sizes: sizes, preferred: fileName, converts: converts) else {
+                report(.failed(names.contains(where: needsConversion) ? StreamError.needsConversion : .noPlayableFile))
                 // The engine insists on an answer, so give it the least to download before it stops.
                 return Int32(sizes.indices.min { sizes[$0] < sizes[$1] } ?? 0)
             }

@@ -8,7 +8,7 @@ let package = Package(
         .iOS(.v12), .tvOS(.v12), .macOS(.v11)
     ],
     products: [
-        .library(name: "PopcornTorrent", targets: ["PopcornTorrent"]),
+        .library(name: "PopcornTorrent", targets: ["PopcornTorrent", "Remuxer"]),
     ],
     dependencies: [
         .package(url: "https://github.com/alextud/GCDWebServer", .branch("swift-package-manager")),
@@ -29,6 +29,16 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("SystemConfiguration")
+            ]
+        ),
+        // Built by scripts/build-ffmpeg.sh.
+        .binaryTarget(name: "FFmpeg", path: "FFmpeg.xcframework"),
+        .target(
+            name: "Remuxer",
+            dependencies: ["FFmpeg", "GCDWebServer"],
+            path: "Remuxer",
+            linkerSettings: [
+                .linkedLibrary("z")
             ]
         ),
         .testTarget(name: "PopcornTorrent-Tests",
