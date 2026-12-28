@@ -36,7 +36,7 @@ struct StreamFinder: Sendable {
         ]
         guard let searchURL = components.url else { throw URLError(.badURL) }
 
-        // Files AVPlayer cannot open come last, however popular. Then most seeders
+        // Files that can't be played or converted come last, however popular. Then most seeders
         // first; ties fall back to size so the pick is stable.
         let data = try await fetch(searchURL)
         let results = try JSONDecoder().decode(EmberglowSearch.self, from: data).results.compactMap(\.result)
@@ -63,7 +63,7 @@ struct StreamFinder: Sendable {
 
     /// Many names leave out the format, so only a name that admits to a bad one loses out.
     private func rank(_ result: EmberglowSearch.Result) -> (Int, Int, Int64) {
-        let unplayable = names(of: result).flatMap(\.words).contains { ["mkv", "avi", "webm"].contains($0) }
+        let unplayable = names(of: result).flatMap(\.words).contains { ["avi", "webm"].contains($0) }
         return (unplayable ? 0 : 1, result.seeders, result.size ?? 0)
     }
 

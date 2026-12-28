@@ -5,13 +5,11 @@ import SwiftUI
 /// The standard Apple TV player. Playback starts right away and stops when the view goes away.
 struct MoviePlayer: UIViewControllerRepresentable {
     let stream: Stream
-    /// Whether to convert a file that AVPlayer can't open.
-    var converts = false
     /// Replaced in tests, which have no torrents.
-    var makeLoader: (_ infohash: String, _ fileName: String?, _ converts: Bool, _ stallLimit: TimeInterval,
+    var makeLoader: (_ infohash: String, _ fileName: String?, _ stallLimit: TimeInterval,
                      _ onConverted: @escaping @Sendable (URL) -> Void,
                      _ onFailure: @escaping @Sendable (any Error) -> Void) -> StreamingResourceLoader = {
-        StreamingResourceLoader(infohash: $0, fileName: $1, converts: $2, stallLimit: $3, onConverted: $4, onFailure: $5)
+        StreamingResourceLoader(infohash: $0, fileName: $1, stallLimit: $2, onConverted: $3, onFailure: $4)
     }
     /// Seconds without any progress before the stream counts as unavailable.
     var stallLimit: TimeInterval = 180
@@ -31,7 +29,7 @@ struct MoviePlayer: UIViewControllerRepresentable {
         if let infohash = stream.infohash, let url = URL(string: "popcorn://\(infohash)") {
             // The made-up scheme keeps AVPlayer's range requests on the resource loader.
             let asset = AVURLAsset(url: url)
-            let loader = makeLoader(infohash, stream.fileName, converts, stallLimit, { [weak coordinator] url in
+            let loader = makeLoader(infohash, stream.fileName, stallLimit, { [weak coordinator] url in
                 Task { @MainActor in coordinator?.play(converted: url) }
             }, { [weak coordinator] error in
                 Task { @MainActor in coordinator?.fail(with: error, message: error.localizedDescription) }

@@ -54,7 +54,7 @@ private func range(of request: URLRequest) -> Range<Int> {
 }
 
 private func loader(size: Int, log: Log, fetch: @escaping StreamingResourceLoader.Fetch) -> StreamingResourceLoader {
-    StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _, report in
+    StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, report in
         log.starts.withLock { $0 += 1 }
         report(.selected(fileName: "Movie.mp4", byteCount: Int64(size)))
         report(.ready(URL(string: "http://localhost/")!))
@@ -98,7 +98,7 @@ struct StreamingResourceLoaderTests {
 
     @Test func failsLaterRequestsAfterTheTorrentFails() async {
         let log = Log()
-        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _, report in
+        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, report in
             log.starts.withLock { $0 += 1 }
             report(.failed(URLError(.cannotFindHost)))
             return { log.stops.withLock { $0 += 1 } }
@@ -162,7 +162,7 @@ struct StreamingResourceLoaderTests {
 
     @Test func givesUpWhenNobodySharesTheTorrent() async {
         let log = Log()
-        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _, _ in
+        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _ in
             { log.stops.withLock { $0 += 1 } }
         }, fetch: { _ in throw URLError(.unknown) }, stallLimit: 0.2)
         await #expect(throws: (any Error).self) { _ = try await asset(loader).load(.duration) }
@@ -175,24 +175,25 @@ struct StreamingResourceLoaderTests {
         }
         #expect(pick(["Movie.mkv", "Sample.mp4", "Movie.MP4"], [900, 10, 800], "Movie.mkv") == 2)
         #expect(pick(["A.mp4", "B.m4v"], [900, 10], "B.m4v") == 1)
-        #expect(pick(["Readme.txt", "Movie.mkv"], [1, 900]) == nil)
+        #expect(pick(["Readme.txt", "Movie.avi"], [1, 900]) == nil)
     }
 
-    @Test func picksAnMKVOnlyToConvertIt() {
-        func pick(_ names: [String], _ sizes: [Int64]) -> Int? {
-            StreamingResourceLoader.playableFile(names: names, sizes: sizes, preferred: nil, converts: true)
+    @Test func picksAnMKVWhenThereIsNoMP4OfTheMovie() {
+        func pick(_ names: [String], _ sizes: [Int64], _ preferred: String? = nil) -> Int? {
+            StreamingResourceLoader.playableFile(names: names, sizes: sizes, preferred: preferred)
         }
         #expect(pick(["Readme.txt", "Movie.mkv"], [1, 900]) == 1)
         #expect(pick(["Movie.mkv", "Sample.mp4"], [900, 10]) == 0)
         // No need to convert when the same movie is there as an MP4.
         #expect(pick(["Movie.mkv", "Movie.mp4"], [900, 800]) == 1)
-        #expect(pick(["Movie.avi"], [900]) == nil)
+        #expect(pick(["Movie-sample.mp4", "Movie.mkv"], [10, 900], "Movie.mkv") == 1)
+        #expect(pick(["Movie-sample.mp4", "Movie.1080p.mkv"], [10, 900], "Movie") == 1)
     }
 
     @Test func explainsAFailureOnceButNotAStop() async {
         let messages = Mutex<[String]>([])
         func loader(_ event: StreamingResourceLoader.EngineEvent?) -> StreamingResourceLoader {
-            StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _, report in
+            StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, report in
                 if let event { report(event); report(event) }
                 return {}
             }, fetch: { _ in throw URLError(.unknown) }, stallLimit: 0.2, onFailure: { error in

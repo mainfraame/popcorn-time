@@ -98,7 +98,7 @@ struct StreamFinderTests {
     }
 
     @Test func prefersAFileThePlayerCanOpen() async throws {
-        let json = #"{"results":[\#(result(title: "Example A Story 1925 1080p", infohash: "aaa", seeders: 900, magnet: "magnet:?xt=urn:btih:aaa&dn=Example.A.Story.mkv")),\#(result(title: "Example A Story 1925 MP4", infohash: "bbb", seeders: 2))]}"#
+        let json = #"{"results":[\#(result(title: "Example A Story 1925 1080p", infohash: "aaa", seeders: 900, magnet: "magnet:?xt=urn:btih:aaa&dn=Example.A.Story.avi")),\#(result(title: "Example A Story 1925 MP4", infohash: "bbb", seeders: 2))]}"#
         #expect(try await finder(json).stream(for: movie(), runtime: nil)?.infohash == "bbb")
     }
 
@@ -126,9 +126,14 @@ struct StreamFinderTests {
         #expect(stream?.size == nil)
     }
 
+    @Test func ranksAnMKVLikeAnyOther() async throws {
+        let json = #"{"results":[\#(result(title: "Example A Story 1925 MP4", infohash: "aaa", seeders: 2)),\#(result(title: "Example A Story 1925 MKV", infohash: "bbb", seeders: 900))]}"#
+        #expect(try await finder(json).stream(for: movie(), runtime: nil)?.infohash == "bbb")
+    }
+
     @Test func listsEveryCopyInTheOrderToTryThem() async throws {
         let rows = [
-            result(title: "Example A Story 1925 mkv", infohash: "aaa", seeders: 900),
+            result(title: "Example A Story 1925 avi", infohash: "aaa", seeders: 900),
             result(title: "Example A Story 1925 720p", infohash: "bbb", seeders: 2),
             result(title: "Example A Story 1925 1080p", infohash: "ccc", seeders: 40),
             result(title: "Example A Story 1925", infohash: "CCC", seeders: 40, size: 1),

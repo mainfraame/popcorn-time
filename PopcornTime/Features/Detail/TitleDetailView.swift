@@ -81,7 +81,6 @@ struct TitleDetailView: View {
         .fullScreenCover(isPresented: $playback.isPlaying) {
             if let stream = playback.current {
                 MoviePlayer(stream: stream,
-                            converts: stream == playback.chosen,
                             stallLimit: playback.stallLimit,
                             startTime: playback.startTime,
                             onStart: { playback.started(stream) },

@@ -17,9 +17,6 @@ import Observation
     /// Goes up whenever the player has to be replaced, even with the same copy.
     private(set) var attempt = 0
 
-    /// The copy the viewer picked from the list. Only that one is converted if needed, until conversion has proven itself.
-    private(set) var chosen: Stream?
-
     /// How many copies there were when Play was pressed.
     private var total = 0
 
@@ -41,7 +38,6 @@ import Observation
     func use(_ found: [Stream]) {
         copies = found.filter { !incompatible.contains($0) }
         streams = copies
-        chosen = nil
         unavailable = []
         problem = nil
     }
@@ -49,7 +45,6 @@ import Observation
     /// Plays this copy first. The others stay next in line, in their usual order.
     func choose(_ stream: Stream) {
         guard copies.contains(stream) else { return }
-        chosen = stream
         streams = [stream] + copies.filter { $0 != stream }
         unavailable = []
         problem = nil

@@ -8,14 +8,11 @@ import UniformTypeIdentifiers
 /// Reasons a torrent cannot play, worded for the screen.
 enum StreamError: LocalizedError {
     case noPlayableFile
-    /// It could play, but only by converting it, and nobody asked for that.
-    case needsConversion
     case nobodySharing
 
     var errorDescription: String? {
         switch self {
         case .noPlayableFile: "This video's format can't play on Apple TV."
-        case .needsConversion: "This video has to be converted to play on Apple TV."
         case .nobodySharing: "Nobody seems to be sharing this right now."
         }
     }
@@ -37,7 +34,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// Starts the engine for a magnet and preferred file name. The returned closure stops it.
-    typealias StartEngine = (_ magnet: String, _ fileName: String?, _ converts: Bool, _ report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void
+    typealias StartEngine = (_ magnet: String, _ fileName: String?, _ report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     /// Small chunks keep memory low, and stay inside the pieces the engine waits for before it answers.
@@ -48,8 +45,6 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     /// Called once if the torrent fails, but not when `stop` ends it.
     private let onFailure: @Sendable (any Error) -> Void
     private let onConverted: @Sendable (URL) -> Void
-    /// Whether an MKV file will do.
-    private let converts: Bool
 
     private let logger = Logger(subsystem: "com.example.PopcornTime", category: "StreamingResourceLoader")
     private let startEngine: StartEngine
@@ -73,7 +68,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     /// The read the converter is waiting for.
     private var converterRead: Task<Void, Never>?
 
-    init(infohash: String, fileName: String?, converts: Bool = false,
+    init(infohash: String, fileName: String?,
          startEngine: @escaping StartEngine = StreamingResourceLoader.startTorrent,
          fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) },
          stallLimit: TimeInterval = 180,
@@ -81,7 +76,6 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
          onFailure: @escaping @Sendable (any Error) -> Void = { _ in }) {
         self.infohash = infohash
         self.fileName = fileName
-        self.converts = converts
         self.onConverted = onConverted
         self.startEngine = startEngine
         self.fetch = fetch
@@ -121,7 +115,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
         guard stopEngine == nil else { return }
         restartStallTimer()
         logger.info("Starting torrent for \(self.infohash)")
-        stopEngine = startEngine("magnet:?xt=urn:btih:\(infohash)", fileName, converts) { [weak self] event in
+        stopEngine = startEngine("magnet:?xt=urn:btih:\(infohash)", fileName) { [weak self] event in
             self?.queue.async { [weak self] in self?.handle(event) }
         }
     }
@@ -300,25 +294,19 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// The file to play: the one the finder named, otherwise the largest, which skips samples and extras.
-    /// Nil when there is nothing AVPlayer can open, since it cannot play MKV, AVI or WebM.
-    /// With `converts`, an MKV file will do if there is nothing better.
+    /// MP4 comes before MKV, which has to be converted. Nil when there is neither.
     /// `preferred` is matched as a normalised substring so that `"Example.Story"` in the finder
     /// still matches an engine file named `"Example.Story.1080p.mp4"`.
-    static func playableFile(names: [String], sizes: [Int64], preferred: String?, converts: Bool = false) -> Int? {
-        var playable = names.indices.filter { Self.playableExtensions.contains((names[$0] as NSString).pathExtension.lowercased()) }
-        if converts {
-            let convertible = names.indices.filter { needsConversion(names[$0]) }
-            // An MP4 beside a much larger MKV is a sample or an extra.
-            let largest = playable.map { sizes[$0] }.max() ?? 0
-            if (convertible.map { sizes[$0] }.max() ?? 0) > largest * 2 { playable = convertible }
-        }
-        guard !playable.isEmpty else { return nil }
-        if let preferred, !preferred.isEmpty {
-            let stem = Self.fileStem(preferred)
-            // Exact normalised match first, then substring, so the closest name wins.
-            if let hit = playable.first(where: { Self.fileStem(names[$0]) == stem }) { return hit }
-            if let hit = playable.first(where: { Self.fileStem(names[$0]).contains(stem) }) { return hit }
-        }
+    static func playableFile(names: [String], sizes: [Int64], preferred: String?) -> Int? {
+        let native = names.indices.filter { playableExtensions.contains((names[$0] as NSString).pathExtension.lowercased()) }
+        let convertible = names.indices.filter { needsConversion(names[$0]) }
+        let stem = fileStem(preferred ?? "")
+        // The closest name wins.
+        if !stem.isEmpty, let hit = (native + convertible).first(where: { fileStem(names[$0]) == stem }) { return hit }
+        // An MP4 beside a much larger MKV is a sample or an extra.
+        func largest(_ files: [Int]) -> Int64 { files.map { sizes[$0] }.max() ?? 0 }
+        let playable = largest(convertible) > largest(native) * 2 ? convertible : native
+        if !stem.isEmpty, let hit = playable.first(where: { fileStem(names[$0]).contains(stem) }) { return hit }
         return playable.max { sizes[$0] < sizes[$1] }
     }
 
@@ -351,12 +339,12 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// The real engine.
-    static func startTorrent(magnet: String, fileName: String?, converts: Bool, report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void {
+    static func startTorrent(magnet: String, fileName: String?, report: @escaping @Sendable (EngineEvent) -> Void) -> () -> Void {
         // The engine's web server aborts the app if it is first created off the main thread.
         let box = StreamerBox()
         DispatchQueue.main.async {
             clearLeftovers()
-            box.streamer = makeStreamer(magnet: magnet, fileName: fileName, converts: converts, report: report)
+            box.streamer = makeStreamer(magnet: magnet, fileName: fileName, report: report)
         }
         // The data goes too, or every movie opened would stay on the Apple TV.
         return {
@@ -368,7 +356,7 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     }
 
     /// Separate from `startTorrent` so its callbacks, which arrive on the engine's own threads, are not tied to the main actor.
-    private static func makeStreamer(magnet: String, fileName: String?, converts: Bool,
+    private static func makeStreamer(magnet: String, fileName: String?,
                                      report: @escaping @Sendable (EngineEvent) -> Void) -> PTTorrentStreamer {
         let streamer = PTTorrentStreamer()
         // The Apple TV has little storage to spare, so the video is never written to it.
@@ -379,8 +367,8 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
                                 failure: { report(.failed($0)) },
                                 selectFileToStream: { names, sizes in
             let sizes = sizes.map(\.int64Value)
-            guard let index = playableFile(names: names, sizes: sizes, preferred: fileName, converts: converts) else {
-                report(.failed(names.contains(where: needsConversion) ? StreamError.needsConversion : .noPlayableFile))
+            guard let index = playableFile(names: names, sizes: sizes, preferred: fileName) else {
+                report(.failed(StreamError.noPlayableFile))
                 // The engine insists on an answer, so give it the least to download before it stops.
                 return Int32(sizes.indices.min { sizes[$0] < sizes[$1] } ?? 0)
             }

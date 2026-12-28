@@ -77,16 +77,6 @@ private final class Memory: Sendable {
         #expect(model.current?.infohash == "aaa")
     }
 
-    @Test func remembersWhichCopyWasPicked() {
-        let model = PlaybackModel(incompatible: Memory().store)
-        model.use([stream("aaa"), stream("bbb")])
-        #expect(model.chosen == nil)
-        model.choose(stream("bbb"))
-        #expect(model.chosen == stream("bbb"))
-        model.use([stream("aaa"), stream("bbb")])
-        #expect(model.chosen == nil)
-    }
-
     @Test func aCopyThatWasPassedOverCanStillBeChosen() {
         let model = PlaybackModel(incompatible: Memory().store)
         model.use([stream("aaa"), stream("bbb")])
@@ -205,7 +195,7 @@ private final class Memory: Sendable {
 @Suite(.timeLimit(.minutes(1)))
 struct StreamCompatibilityTests {
     @MainActor private func playerError(bytes: Data, status: Int) async throws -> any Error {
-        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, _, report in
+        let loader = StreamingResourceLoader(infohash: "abc", fileName: nil, startEngine: { _, _, report in
             report(.selected(fileName: "Movie.mp4", byteCount: Int64(bytes.count)))
             report(.ready(URL(string: "http://localhost/")!))
             return {}
@@ -235,7 +225,6 @@ struct StreamCompatibilityTests {
     @Test func onlyAMissingFormatCountsAmongTorrentErrors() {
         #expect(StreamCompatibility.isIncompatible(StreamError.noPlayableFile))
         #expect(!StreamCompatibility.isIncompatible(StreamError.nobodySharing))
-        #expect(!StreamCompatibility.isIncompatible(StreamError.needsConversion))
         #expect(!StreamCompatibility.isIncompatible(URLError(.timedOut)))
     }
 
@@ -267,9 +256,9 @@ struct MoviePlayerTests {
     private func play(_ bytes: Data, named name: String, from start: Double, until end: Double) async throws -> (times: [Double], size: CGSize, failure: PlaybackFailure?) {
         let failures = Mutex<[PlaybackFailure]>([])
         let view = MoviePlayer(
-            stream: Stream(url: URL(string: "popcorn://abc")!, infohash: "abc", fileName: nil), converts: true,
-            makeLoader: { infohash, fileName, converts, stallLimit, onConverted, onFailure in
-                StreamingResourceLoader(infohash: infohash, fileName: fileName, converts: converts, startEngine: { _, _, _, report in
+            stream: Stream(url: URL(string: "popcorn://abc")!, infohash: "abc", fileName: nil),
+            makeLoader: { infohash, fileName, stallLimit, onConverted, onFailure in
+                StreamingResourceLoader(infohash: infohash, fileName: fileName, startEngine: { _, _, report in
                     report(.selected(fileName: name, byteCount: Int64(bytes.count)))
                     report(.ready(URL(string: "http://localhost/")!))
                     return {}
